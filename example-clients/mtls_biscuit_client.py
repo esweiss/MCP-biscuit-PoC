@@ -10,13 +10,13 @@ This client:
 4. Sends the enhanced token for dual validation
 """
 
-import os
-import sys
-import ssl
-import json
-import requests
 import argparse
+import json
+import ssl
+import sys
 from pathlib import Path
+
+import httpx
 
 # Add the project root to Python path for imports
 sys.path.append(str(Path(__file__).parent.parent))
@@ -38,7 +38,7 @@ class MTLSBiscuitClient:
         
         # Get certificate identities
         self.client_identity = self._extract_cert_identity(client_cert_path)
-        self.server_identity = "mcp-server"  # Server's certificate CN
+        self.server_identity = "database-mcp-server"  # Matches server/custom_mtls_server.py
         
         # Initialize Biscuit tools
         self.biscuit_generator = None
@@ -46,7 +46,6 @@ class MTLSBiscuitClient:
         
     def _extract_cert_identity(self, cert_path: str) -> str:
         """Extract the Common Name from a certificate file."""
-        import ssl
         import cryptography.x509
         from cryptography.x509.oid import NameOID
         
@@ -71,7 +70,7 @@ class MTLSBiscuitClient:
         if not self.biscuit_generator:
             raise Exception("Biscuit generator not initialized. Call setup_biscuit_tools() first.")
         
-        print(f"🔐 Adding mTLS attestation block:")
+        print("🔐 Adding mTLS attestation block:")
         print(f"   Client Identity: {self.client_identity}")
         print(f"   Server Audience: {self.server_identity}")
         
@@ -91,7 +90,7 @@ class MTLSBiscuitClient:
             if self.biscuit_parser:
                 result = self.biscuit_parser.parse_unverified(token_b64)
                 return result.get("block_count", 0)
-        except:
+        except Exception:
             pass
         return 0
     
@@ -100,7 +99,7 @@ class MTLSBiscuitClient:
         if not self.biscuit_parser:
             return {"status": "parser_not_initialized"}
         
-        print(f"🔍 Validating enhanced token locally...")
+        print("🔍 Validating enhanced token locally...")
         
         # Basic verification
         verification_result = self.biscuit_parser.verify_and_extract_facts(token_b64)
@@ -133,17 +132,18 @@ class MTLSBiscuitClient:
             print(f"   Using client certificate: {self.client_cert_path}")
             print(f"   Token blocks: {self._get_block_count(token)}")
             
-            # Make request with mTLS
-            response = requests.get(
-                f"{self.server_url}{endpoint}",
-                verify=self.ca_cert_path,
-                cert=(self.client_cert_path, self.client_key_path),
-                headers={
-                    "Authorization": f"Bearer {token}",
-                    "Content-Type": "application/json"
-                },
-                timeout=10
-            )
+            # Make request with mTLS via httpx (build explicit SSLContext so httpx
+            # loads both CA and client cert chain without hitting its verify=str early return)
+            ssl_context = ssl.create_default_context(ssl.Purpose.SERVER_AUTH, cafile=self.ca_cert_path)
+            ssl_context.load_cert_chain(self.client_cert_path, self.client_key_path)
+            with httpx.Client(verify=ssl_context, timeout=10.0) as http_client:
+                response = http_client.get(
+                    f"{self.server_url}{endpoint}",
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "Content-Type": "application/json",
+                    },
+                )
             
             result = {
                 "status_code": response.status_code,
@@ -159,7 +159,7 @@ class MTLSBiscuitClient:
             
             try:
                 result["json_response"] = response.json()
-            except:
+            except Exception:
                 pass
             
             return result
@@ -214,19 +214,19 @@ def main():
     
     try:
         # Step 1: Create enhanced token
-        print(f"\n📝 Step 1: Creating enhanced token")
+        print("\n📝 Step 1: Creating enhanced token")
         enhanced_token = client.create_enhanced_token(args.base_token)
         
         # Step 2: Validate token locally
-        print(f"\n🔍 Step 2: Local validation")
+        print("\n🔍 Step 2: Local validation")
         validation_result = client.validate_token_locally(enhanced_token)
         
         # Step 3: Make request to server
-        print(f"\n🌐 Step 3: Server request")
+        print("\n🌐 Step 3: Server request")
         request_result = client.make_request(args.endpoint, enhanced_token)
         
         # Summary
-        print(f"\n📊 Summary")
+        print("\n📊 Summary")
         print("=" * 50)
         token_valid = validation_result.get("mtls_validation", {}).get("mtls_validation", False)
         request_successful = request_result.get("success", False)

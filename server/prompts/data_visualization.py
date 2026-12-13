@@ -10,8 +10,8 @@ logger = get_logger("pg-mcp.prompts.data_visualization")
 
 # Set up Jinja2 template environment using importlib.resources
 template_env = jinja2.Environment(
-    loader=jinja2.FunctionLoader(lambda name: 
-        importlib.resources.read_text('server.prompts.templates', name)
+    loader=jinja2.FunctionLoader(lambda name:
+        importlib.resources.files('server.prompts.templates').joinpath(name).read_text(encoding='utf-8')
     )
 )
 
@@ -34,9 +34,9 @@ def register_data_visualization_prompts():
             A prompt message that will guide the AI in generating a Vega-Lite specification
         """
         # Generate query metadata directly using the updated function
-        logger.debug(f"Generating query metadata")
+        logger.debug("Generating query metadata")
         query_metadata = await get_query_metadata(conn_id, sql_query)
-        logger.debug(f"Query metadata generated successfully")
+        logger.debug("Query metadata generated successfully")
         
         # Get database information for context
         database_resource = f"pgmcp://{conn_id}/"

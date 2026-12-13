@@ -3,7 +3,7 @@ from mcp.server.fastmcp import FastMCP
 from contextlib import asynccontextmanager
 from collections.abc import AsyncIterator
 from server.database import Database
-from server.logging_config import configure_logging, get_logger
+from server.logging_config import get_logger
 
 # Initialize logging with our custom configuration
 logger = get_logger("instance")

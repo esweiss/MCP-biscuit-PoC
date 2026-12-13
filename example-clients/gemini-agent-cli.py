@@ -22,12 +22,14 @@ dotenv.load_dotenv()
 DEFAULT_MCP_URL = os.getenv("PG_MCP_URL", "http://localhost:8000/sse")
 DEFAULT_DB_URL = os.getenv("DATABASE_URL", "")
 DEFAULT_API_KEY = os.getenv("GEMINI_API_KEY", "")
+DEFAULT_BISCUIT_TOKEN = os.getenv("BISCUIT_TOKEN", "")
 
 class AgentCLI:
-    def __init__(self, mcp_url, db_url, api_key):
+    def __init__(self, mcp_url, db_url, api_key, biscuit_token=""):
         self.mcp_url = mcp_url
         self.db_url = db_url
         self.api_key = api_key
+        self.biscuit_token = biscuit_token
         self.conn_id = None
         
         custom_http_client = AsyncClient(timeout=30)
@@ -177,27 +179,31 @@ class AgentCLI:
             if execute.lower() != 'y':
                 return
             
-            # Execute the query
+            # Execute the query with Biscuit token
             print("Executing query...")
             result = await self.session.call_tool(
                 "pg_query",
                 {
+                    "biscuit_token": self.biscuit_token,
                     "query": unescaped_sql_query,
                     "conn_id": self.conn_id
                 }
             )
             
-            # Process results
+            # Process results (unwrapping {"data": ..., "token": ...} if present)
             if hasattr(result, 'content') and result.content:
                 query_results = []
                 
-                # Extract all content items and parse the JSON
                 for content_item in result.content:
                     if hasattr(content_item, 'text'):
                         try:
-                            # Parse each row from JSON
                             row_data = json.loads(content_item.text)
-                            if isinstance(row_data, list):
+                            if isinstance(row_data, dict) and "data" in row_data:
+                                data = row_data.get("data") or []
+                                query_results.extend(data if isinstance(data, list) else [data])
+                                if row_data.get("token"):
+                                    self.biscuit_token = row_data["token"]
+                            elif isinstance(row_data, list):
                                 query_results.extend(row_data)
                             else:
                                 query_results.append(row_data)
@@ -229,6 +235,7 @@ async def main():
     parser.add_argument("--mcp-url", default=DEFAULT_MCP_URL, help="MCP server URL")
     parser.add_argument("--db-url", default=DEFAULT_DB_URL, help="PostgreSQL connection URL")
     parser.add_argument("--api-key", default=DEFAULT_API_KEY, help="Gemini API key")
+    parser.add_argument("--biscuit-token", default=DEFAULT_BISCUIT_TOKEN, help="Biscuit authorization token")
     
     args = parser.parse_args()
     
@@ -237,7 +244,7 @@ async def main():
         print("Set GEMINI_API_KEY in .env file or provide via --api-key argument")
         sys.exit(1)
     
-    agent = AgentCLI(args.mcp_url, args.db_url, args.api_key)
+    agent = AgentCLI(args.mcp_url, args.db_url, args.api_key, args.biscuit_token)
     await agent.initialize()
 
 if __name__ == "__main__":

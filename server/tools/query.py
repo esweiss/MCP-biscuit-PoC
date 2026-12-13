@@ -127,7 +127,7 @@ def register_query_tools():
         """
         try:
             facts = authenticate_token(biscuit_token)
-        except Exception as e:
+        except Exception:
             raise
 
         # Execute the query using the connection ID

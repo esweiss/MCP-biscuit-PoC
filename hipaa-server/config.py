@@ -22,7 +22,10 @@ logger = logging.getLogger(__name__)
 mcp = FastMCP("hipaa-regulations-server", dependencies=["httpx>=0.28.1"], port=8001)
 
 # Server configuration
-ECFR_API_URL = "https://www.ecfr.gov/api/versioner/v1/structure/2025-09-29/title-45.json"
+ECFR_API_URL = os.getenv(
+    "ECFR_API_URL",
+    "https://www.ecfr.gov/api/versioner/v1/structure/2025-09-29/title-45.json",
+)
 CACHE_DIR = Path(__file__).parent / "cache"
 CACHE_FILE = CACHE_DIR / "title-45.json"
 

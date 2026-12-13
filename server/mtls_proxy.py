@@ -7,9 +7,8 @@ with client certificate information in HTTP headers.
 """
 
 import asyncio
-import ssl
 import logging
-from typing import Optional, Dict, Any
+from typing import Optional, Dict
 import httpx
 from server.tls_config import TLSConfig
 from server.logging_config import get_logger
@@ -32,12 +31,10 @@ class MTLSProxy:
         try:
             # Get client certificate from the TLS connection
             transport = writer.get_extra_info('ssl_object')
-            client_cert = None
             client_identity = None
 
             if transport:
                 try:
-                    client_cert = transport.getpeercert()
                     client_identity = self.tls_config.extract_client_identity(transport)
                     logger.info(f"✅ Client authenticated: {client_identity}")
                 except Exception as e:
@@ -64,12 +61,15 @@ class MTLSProxy:
             # Parse the request
             method, path, headers, body = self._parse_http_request(request_data)
 
-            # Add client certificate headers
+            # Strip any client-supplied forwarding/identity headers before setting trusted ones
+            spoofable = {'x-client-cert-cn', 'x-client-cert-verified', 'x-forwarded-proto', 'x-forwarded-for'}
+            headers = {k: v for k, v in headers.items() if k.lower() not in spoofable}
+            peer = writer.get_extra_info('peername')
             headers.update({
                 'X-Client-Cert-CN': client_identity,
                 'X-Client-Cert-Verified': 'true',
                 'X-Forwarded-Proto': 'https',
-                'X-Forwarded-For': writer.get_extra_info('peername')[0] if writer.get_extra_info('peername') else 'unknown'
+                'X-Forwarded-For': peer[0] if peer else 'unknown',
             })
 
             # Forward request to downstream server
@@ -82,7 +82,7 @@ class MTLSProxy:
             try:
                 writer.close()
                 await writer.wait_closed()
-            except:
+            except Exception:
                 pass
 
     async def _read_http_request(self, reader: asyncio.StreamReader) -> Optional[bytes]:
@@ -110,7 +110,7 @@ class MTLSProxy:
 
             # Read body if present
             if content_length > 0:
-                body = await reader.read(content_length)
+                body = await reader.readexactly(content_length)
                 request_data += body
 
             return request_data
@@ -230,7 +230,7 @@ class MTLSProxy:
         addr = server.sockets[0].getsockname()
         logger.info(f"🚀 mTLS Proxy running on https://{addr[0]}:{addr[1]}")
         logger.info(f"📡 Forwarding to downstream: {self.downstream_url}")
-        logger.info(f"🔐 Client certificate verification: ENABLED")
+        logger.info("🔐 Client certificate verification: ENABLED")
         logger.info(f"📋 Authorized clients: {self.tls_config.authorized_clients}")
 
         async with server:

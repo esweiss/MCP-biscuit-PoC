@@ -1,9 +1,7 @@
 # server/logging_config.py
 import logging
-import sys
 import os
 import re
-from datetime import datetime
 import logging.handlers
 
 from rich.logging import RichHandler
@@ -144,7 +142,7 @@ def configure_logging(level="INFO", log_file=None):
         markup=True,
         omit_repeated_times=False,
         rich_tracebacks=True,
-        tracebacks_show_locals=True,
+        tracebacks_show_locals=False,
         log_time_format="%Y-%m-%d %H:%M:%S.%f"
     )
     

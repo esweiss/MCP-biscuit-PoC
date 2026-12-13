@@ -9,8 +9,8 @@ logger = get_logger("pg-mcp.prompts.natural_language")
 
 # Set up Jinja2 template environment using importlib.resources
 template_env = jinja2.Environment(
-    loader=jinja2.FunctionLoader(lambda name: 
-        importlib.resources.read_text('server.prompts.templates', name)
+    loader=jinja2.FunctionLoader(lambda name:
+        importlib.resources.files('server.prompts.templates').joinpath(name).read_text(encoding='utf-8')
     )
 )
 

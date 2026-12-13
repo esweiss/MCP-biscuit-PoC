@@ -1,14 +1,8 @@
 # server/tls_config.py
 import ssl
-import os
 import logging
 from typing import Optional, List
 from pathlib import Path
-try:
-    from cryptography.hazmat.primitives import serialization
-    CRYPTOGRAPHY_AVAILABLE = True
-except ImportError:
-    CRYPTOGRAPHY_AVAILABLE = False
 
 logger = logging.getLogger(__name__)
 
@@ -29,15 +23,20 @@ class TLSConfig:
             "hipaa-server",
         ]
     
-    def create_ssl_context(self, require_client_cert: bool = True) -> ssl.SSLContext:
+    def create_ssl_context(
+        self,
+        require_client_cert: bool = True,
+        server_cert_name: str = "server-cert.pem",
+        server_key_name: str = "server-key.pem",
+    ) -> ssl.SSLContext:
         """Create SSL context for mTLS server."""
         try:
             # Create SSL context for server
             context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
 
             # Load server certificate and key
-            server_cert = self.cert_dir / "server-cert.pem"
-            server_key = self.cert_dir / "server-key.pem"
+            server_cert = self.cert_dir / server_cert_name
+            server_key = self.cert_dir / server_key_name
 
             if not server_cert.exists() or not server_key.exists():
                 raise FileNotFoundError(f"Server certificate files not found in {self.cert_dir}")
@@ -76,7 +75,6 @@ class TLSConfig:
     def verify_client_certificate(self, peercert_der: bytes) -> bool:
         """Verify client certificate is authorized."""
         try:
-            import ssl
             import cryptography.x509
             from cryptography.x509.oid import NameOID
             

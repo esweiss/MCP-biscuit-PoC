@@ -100,7 +100,7 @@ def check_python_environment():
     # Check key dependencies
     required_packages = [
         'biscuit_auth',
-        'requests',
+        'httpx',
         'cryptography'
     ]
     
@@ -189,7 +189,7 @@ def main():
         success = False
     
     # Print summary
-    print(f"\n📊 SETUP SUMMARY")
+    print("\n📊 SETUP SUMMARY")
     print("="*60)
     if success:
         print("✅ Setup completed successfully!")

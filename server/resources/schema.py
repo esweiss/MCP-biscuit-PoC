@@ -8,7 +8,7 @@ logger = get_logger("pg-mcp.resources.schemas")
 
 def load_sql_file(filename):
     """Load SQL from a file using importlib.resources."""
-    return importlib.resources.read_text('server.resources.sql', filename)
+    return importlib.resources.files('server.resources.sql').joinpath(filename).read_text(encoding='utf-8')
 
 def register_schema_resources():
     """Register database schema resources with the MCP server."""

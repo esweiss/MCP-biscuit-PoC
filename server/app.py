@@ -1,11 +1,9 @@
 # server/app.py
 import os
-import ssl
 import dotenv
 from server.logging_config import configure_logging, get_logger
 
 dotenv.load_dotenv()
-private_key = os.getenv('PRIVATE_KEY')
 
 # Configure logging first thing to capture all subsequent log messages
 log_level = os.environ.get("LOG_LEVEL", "DEBUG")
@@ -37,33 +35,20 @@ register_natural_language_prompts()  # Natural language to SQL prompts
 register_data_visualization_prompts() # Data visualization prompts
 
 
-from contextlib import asynccontextmanager
-from starlette.applications import Starlette
-from starlette.routing import Mount
-from server.tls_config import TLSConfig
-from server.mtls_middleware import MTLSMiddleware
-
-@asynccontextmanager
-async def starlette_lifespan(app):
-    logger.info("Starlette application starting up")
-    yield
-    logger.info("Starlette application shutting down, closing all database connections")
-    await global_db.close()
-
 async def run_server():
-    """Run the server using FastMCP but bypassing anyio.run() to avoid event loop conflicts."""
-    # Check if TLS should be enabled
+    """Run the server using FastMCP and close database pools cleanly on shutdown."""
     enable_tls = os.environ.get("ENABLE_TLS", "true").lower() == "true"
 
-    if enable_tls:
-        logger.info("Starting MCP server with HTTP transport (TLS handled by proxy)")
-        # Call the async method directly instead of using mcp.run()
-        await mcp.run_streamable_http_async()
-
-    else:
-        logger.info("Starting MCP server with SSE transport (no TLS)")
-        # Call the async method directly instead of using mcp.run()
-        await mcp.run_sse_async()
+    try:
+        if enable_tls:
+            logger.info("Starting MCP server with HTTP transport (TLS handled by proxy)")
+            await mcp.run_streamable_http_async()
+        else:
+            logger.info("Starting MCP server with SSE transport (no TLS)")
+            await mcp.run_sse_async()
+    finally:
+        logger.info("Shutting down MCP server, closing all database connections")
+        await global_db.close()
 
 if __name__ == "__main__":
     import asyncio

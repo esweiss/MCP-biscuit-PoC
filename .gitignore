@@ -85,6 +85,7 @@ logs/
 # Temporary files
 tmp/
 temp/
+*.backup
 
 # Local development files
 local/

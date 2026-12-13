@@ -84,7 +84,7 @@ class BiscuitParser:
         
         try:
             # Parse and verify the token
-            verified_token = biscuit.Biscuit.from_base64(token_b64, self.public_key)
+            biscuit.Biscuit.from_base64(token_b64, self.public_key)
             
             # Get basic token info
             unverified_info = self.parse_unverified(token_b64)
@@ -173,7 +173,7 @@ class BiscuitParser:
                 operation_facts = authorizer.query(biscuit.Rule('data($o) <- operation($o)'))
                 role_facts = authorizer.query(biscuit.Rule('data($role) <- role($role)'))
                 expiry_facts = authorizer.query(biscuit.Rule('data($exp) <- expiry($exp)'))
-            except:
+            except Exception:
                 user_facts = []
                 resource_facts = []
                 operation_facts = []
@@ -280,7 +280,7 @@ class BiscuitParser:
         try:
             biscuit.Biscuit.from_base64(token_b64, self.public_key)
             return True
-        except:
+        except Exception:
             return False
     
     def get_token_metadata(self, token_b64: str) -> Dict[str, Any]:
@@ -301,7 +301,7 @@ class BiscuitParser:
                 "revocation_ids": unverified_token.revocation_ids,
                 "token_length": len(token_b64)
             }
-        except:
+        except Exception:
             return {
                 "valid": False,
                 "token_length": len(token_b64)
@@ -373,6 +373,21 @@ class BiscuitParser:
                 "unverified_info": self.parse_unverified(token_b64)
             }
     
+    @staticmethod
+    def _extract_fact_value(fact: Any, dict_key: Optional[str] = None) -> Any:
+        """Extract the primary scalar value from a biscuit-python Fact or legacy dict."""
+        if isinstance(fact, dict):
+            if dict_key and dict_key in fact:
+                return fact[dict_key]
+            return next(iter(fact.values()), None)
+        if hasattr(fact, "terms") and len(fact.terms) > 0:
+            return fact.terms[0]
+        if hasattr(fact, "data") and len(fact.data) > 0:
+            return fact.data[0]
+        if isinstance(fact, (int, float)):
+            return fact
+        return str(fact).strip('"')
+
     def validate_mtls_attestation(self, token_b64: str, expected_client_identity: str, 
                                   expected_server_identity: str, current_time: Optional[datetime] = None) -> Dict[str, Any]:
         """
@@ -398,7 +413,6 @@ class BiscuitParser:
             current_time = datetime.now(timezone.utc)
         
         try:
-            # First verify the token and extract facts
             facts_result = self.verify_and_extract_facts(token_b64, current_time)
             
             if facts_result["status"] != "verified_with_facts":
@@ -410,16 +424,13 @@ class BiscuitParser:
                 }
             
             facts = facts_result["facts"]
-            
-            # Extract mTLS attestation facts
             mtls_clients = facts.get("mtls_clients", [])
             mtls_audiences = facts.get("mtls_audiences", [])
             attestation_times = facts.get("attestation_times", [])
             
-            # Validation results
-            validation_result = {
+            validation_result: Dict[str, Any] = {
                 "status": "mtls_validation_complete",
-                "mtls_validation": True,  # Will be set to False if any check fails
+                "mtls_validation": True,
                 "expected_client": expected_client_identity,
                 "expected_server": expected_server_identity,
                 "found_clients": mtls_clients,
@@ -429,62 +440,28 @@ class BiscuitParser:
             }
             
             # Check 1: Client identity validation
-            client_valid = False
-            for client_fact in mtls_clients:
-                # Handle different fact formats
-                if isinstance(client_fact, dict) and "client" in client_fact:
-                    # Legacy dict format
-                    if client_fact["client"] == expected_client_identity:
-                        client_valid = True
-                        break
-                elif hasattr(client_fact, 'terms') and len(client_fact.terms) > 0:
-                    # Handle Fact object with terms (biscuit-python format)
-                    if client_fact.terms[0] == expected_client_identity:
-                        client_valid = True
-                        break
-                elif hasattr(client_fact, 'data') and len(client_fact.data) > 0:
-                    # Handle data("value") format from some biscuit versions
-                    if client_fact.data[0] == expected_client_identity:
-                        client_valid = True
-                        break
-                elif str(client_fact).strip('"') == expected_client_identity:
-                    # Handle string format fallback
-                    client_valid = True
-                    break
-            
+            client_valid = any(
+                self._extract_fact_value(f, "client") == expected_client_identity
+                for f in mtls_clients
+            )
             validation_result["validation_details"]["client_identity_valid"] = client_valid
             if not client_valid:
                 validation_result["mtls_validation"] = False
-                validation_result["validation_details"]["client_identity_error"] = f"Expected client '{expected_client_identity}' not found in token"
+                validation_result["validation_details"]["client_identity_error"] = (
+                    f"Expected client '{expected_client_identity}' not found in token"
+                )
             
             # Check 2: Server audience validation
-            audience_valid = False
-            for audience_fact in mtls_audiences:
-                # Handle different fact formats
-                if isinstance(audience_fact, dict) and "audience" in audience_fact:
-                    # Legacy dict format
-                    if audience_fact["audience"] == expected_server_identity:
-                        audience_valid = True
-                        break
-                elif hasattr(audience_fact, 'terms') and len(audience_fact.terms) > 0:
-                    # Handle Fact object with terms (biscuit-python format)
-                    if audience_fact.terms[0] == expected_server_identity:
-                        audience_valid = True
-                        break
-                elif hasattr(audience_fact, 'data') and len(audience_fact.data) > 0:
-                    # Handle data("value") format from some biscuit versions
-                    if audience_fact.data[0] == expected_server_identity:
-                        audience_valid = True
-                        break
-                elif str(audience_fact).strip('"') == expected_server_identity:
-                    # Handle string format fallback
-                    audience_valid = True
-                    break
-            
+            audience_valid = any(
+                self._extract_fact_value(f, "audience") == expected_server_identity
+                for f in mtls_audiences
+            )
             validation_result["validation_details"]["server_audience_valid"] = audience_valid
             if not audience_valid:
                 validation_result["mtls_validation"] = False
-                validation_result["validation_details"]["server_audience_error"] = f"Expected server audience '{expected_server_identity}' not found in token"
+                validation_result["validation_details"]["server_audience_error"] = (
+                    f"Expected server audience '{expected_server_identity}' not found in token"
+                )
             
             # Check 3: Attestation time validation (ensure it's recent)
             attestation_time_valid = True
@@ -493,27 +470,14 @@ class BiscuitParser:
             
             if attestation_times:
                 for time_fact in attestation_times:
-                    attestation_timestamp = None
-                    
-                    # Handle different fact formats
-                    if isinstance(time_fact, dict) and "time" in time_fact:
-                        # Legacy dict format
-                        attestation_timestamp = time_fact["time"]
-                    elif hasattr(time_fact, 'terms') and len(time_fact.terms) > 0:
-                        # Handle Fact object with terms (biscuit-python format)
-                        attestation_timestamp = int(time_fact.terms[0])
-                    elif hasattr(time_fact, 'data') and len(time_fact.data) > 0:
-                        # Handle data(value) format from some biscuit versions
-                        attestation_timestamp = int(time_fact.data[0])
-                    elif isinstance(time_fact, (int, str)):
-                        # Handle direct numeric format
-                        attestation_timestamp = int(time_fact)
-                    
-                    if attestation_timestamp:
-                        age = current_timestamp - attestation_timestamp
+                    raw_ts = self._extract_fact_value(time_fact, "time")
+                    if raw_ts is not None:
+                        age = current_timestamp - int(raw_ts)
                         if age > max_attestation_age:
                             attestation_time_valid = False
-                            validation_result["validation_details"]["attestation_time_error"] = f"Attestation too old: {age} seconds"
+                            validation_result["validation_details"]["attestation_time_error"] = (
+                                f"Attestation too old: {age} seconds"
+                            )
                             break
             else:
                 attestation_time_valid = False
@@ -523,10 +487,9 @@ class BiscuitParser:
             if not attestation_time_valid:
                 validation_result["mtls_validation"] = False
             
-            # Extract user information from primary block for additional context
             users = facts.get("users", [])
             if users:
-                validation_result["primary_user"] = users[0].get("u") if isinstance(users[0], dict) else None
+                validation_result["primary_user"] = self._extract_fact_value(users[0], "u")
             
             return validation_result
             
@@ -700,94 +663,25 @@ class BiscuitParser:
             facts = result.get("facts", {})
             output_lines = []
 
-            # Helper function to extract value from fact
-            def extract_value(fact):
-                if hasattr(fact, 'terms') and len(fact.terms) > 0:
-                    return fact.terms[0]
-                elif isinstance(fact, dict):
-                    return list(fact.values())[0] if fact else None
-                else:
-                    return str(fact).strip('"')
+            fact_specs = [
+                ("patient_names", "patient_name", True),
+                ("users", "user", True),
+                ("resources", "resource", True),
+                ("operations", "operation", True),
+                ("roles", "role", True),
+                ("mtls_clients", "mtls_client", True),
+                ("mtls_audiences", "mtls_audience", True),
+                ("attestation_times", "attestation_time", False),
+                ("sensitive_data", "sensitive_data", False),
+                ("expiry", "expiry", False),
+            ]
 
-            # Patient name facts
-            patient_names = facts.get("patient_names", [])
-            if patient_names:
-                for pn in patient_names:
-                    val = extract_value(pn)
-                    if val:
-                        output_lines.append(f"patient_name(\"{val}\")")
-
-            # User facts
-            users = facts.get("users", [])
-            if users:
-                for u in users:
-                    val = extract_value(u)
-                    if val:
-                        output_lines.append(f"user(\"{val}\")")
-
-            # Resource facts
-            resources = facts.get("resources", [])
-            if resources:
-                for r in resources:
-                    val = extract_value(r)
-                    if val:
-                        output_lines.append(f"resource(\"{val}\")")
-
-            # Operation facts
-            operations = facts.get("operations", [])
-            if operations:
-                for o in operations:
-                    val = extract_value(o)
-                    if val:
-                        output_lines.append(f"operation(\"{val}\")")
-
-            # Role facts
-            roles = facts.get("roles", [])
-            if roles:
-                for role in roles:
-                    val = extract_value(role)
-                    if val:
-                        output_lines.append(f"role(\"{val}\")")
-
-            # mTLS client facts
-            mtls_clients = facts.get("mtls_clients", [])
-            if mtls_clients:
-                for mc in mtls_clients:
-                    val = extract_value(mc)
-                    if val:
-                        output_lines.append(f"mtls_client(\"{val}\")")
-
-            # mTLS audience facts
-            mtls_audiences = facts.get("mtls_audiences", [])
-            if mtls_audiences:
-                for ma in mtls_audiences:
-                    val = extract_value(ma)
-                    if val:
-                        output_lines.append(f"mtls_audience(\"{val}\")")
-
-            # Attestation time facts
-            attestation_times = facts.get("attestation_times", [])
-            if attestation_times:
-                for at in attestation_times:
-                    val = extract_value(at)
-                    if val:
-                        output_lines.append(f"attestation_time({val})")
-
-            # Sensitive data facts (data taint marker)
-            sensitive_data = facts.get("sensitive_data", [])
-            if sensitive_data:
-                for sd in sensitive_data:
-                    val = extract_value(sd)
-                    if val:
-                        output_lines.append(f"sensitive_data({val})")
-
-            # Expiry facts
-            expiry = facts.get("expiry", [])
-            if expiry:
-                for exp in expiry:
-                    val = extract_value(exp)
-                    if val:
-                        output_lines.append(f"expiry({val})")
+            for key, label, quoted in fact_specs:
+                for item in facts.get(key, []):
+                    val = self._extract_fact_value(item)
+                    if val is not None and val != "":
+                        formatted = f'"{val}"' if quoted else f"{val}"
+                        output_lines.append(f"{label}({formatted})")
 
             if not output_lines:
                 return "No facts found in token"
@@ -796,18 +690,3 @@ class BiscuitParser:
 
         except Exception as e:
             return f"❌ Error extracting facts: {str(e)}"
-
-
-class BiscuitAuthorizationError(Exception):
-    """Exception raised when biscuit authorization fails."""
-    pass
-
-
-class BiscuitVerificationError(Exception):
-    """Exception raised when biscuit verification fails."""
-    pass
-
-
-class BiscuitParseError(Exception):
-    """Exception raised when biscuit parsing fails."""
-    pass

@@ -1,7 +1,7 @@
 [project]
 name = "mcp-biscuit-poc"
 version = "0.1.0"
-description = "Demonstation of concepts for MCP security"
+description = "Demonstration of concepts for MCP security"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
@@ -14,6 +14,31 @@ dependencies = [
     "jinja2>=3.1.6",
     "mcp[cli]>=1.5.0",
     "pydantic-ai>=0.0.46",
+    "python-dotenv>=1.0.0",
+    "pyyaml>=6.0.0",
+    "rich>=13.0.0",
     "sqlglot>=26.16.2",
     "tabulate>=0.9.0",
 ]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+    "ruff>=0.8.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = [
+    "integration: live tests requiring PostgreSQL and .env configuration",
+]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 120
+exclude = ["local", "*.ipynb"]
+
+[tool.ruff.lint]
+select = ["F", "E722"]
+

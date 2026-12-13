@@ -26,15 +26,8 @@ def register_data_resources():
     @mcp.resource("pgmcp://{conn_id}/schemas/{schema}/tables/{table}/rowcount")
     async def get_table_rowcount(conn_id: str, schema: str, table: str):
         """Get the approximate row count for a specific table."""
-        # First, sanitize the schema and table names
-        sanitize_query = "SELECT quote_ident($1) AS schema_ident, quote_ident($2) AS table_ident"
-        identifiers = await execute_query(sanitize_query, conn_id, [schema, table])
-        
-        schema_ident = identifiers[0]['schema_ident']
-        table_ident = identifiers[0]['table_ident']
-        
         # Get approximate row count for the table (faster than COUNT(*))
-        query = f"""
+        query = """
             SELECT 
                 reltuples::bigint AS approximate_row_count
             FROM pg_class
