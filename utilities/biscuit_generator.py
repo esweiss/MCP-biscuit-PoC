@@ -29,13 +29,13 @@ class BiscuitGenerator:
         """Create a basic biscuit token with user, resource, and operation facts."""
         builder = biscuit.BiscuitBuilder()
         
-        # Add basic facts
-        builder.add_fact(biscuit.Fact(f'user("{user_id}")'))
-        builder.add_fact(biscuit.Fact(f'resource("{resource}")'))
-        builder.add_fact(biscuit.Fact(f'operation("{operation}")'))
+        # Add basic facts using parameterized bindings to prevent Datalog injection
+        builder.add_fact(biscuit.Fact('user({user_id})', {'user_id': user_id}))
+        builder.add_fact(biscuit.Fact('resource({resource})', {'resource': resource}))
+        builder.add_fact(biscuit.Fact('operation({operation})', {'operation': operation}))
         
         # Add a check to ensure the token is used with the correct user
-        builder.add_check(biscuit.Check(f'check if user("{user_id}")'))
+        builder.add_check(biscuit.Check('check if user({user_id})', {'user_id': user_id}))
         
         token = builder.build(self.private_key)
         return token.to_base64()
@@ -45,19 +45,19 @@ class BiscuitGenerator:
         """Create a time-limited biscuit token."""
         builder = biscuit.BiscuitBuilder()
         
-        # Add basic facts
-        builder.add_fact(biscuit.Fact(f'user("{user_id}")'))
-        builder.add_fact(biscuit.Fact(f'resource("{resource}")'))
-        builder.add_fact(biscuit.Fact(f'operation("{operation}")'))
+        # Add basic facts using parameterized bindings
+        builder.add_fact(biscuit.Fact('user({user_id})', {'user_id': user_id}))
+        builder.add_fact(biscuit.Fact('resource({resource})', {'resource': resource}))
+        builder.add_fact(biscuit.Fact('operation({operation})', {'operation': operation}))
         
         # Add expiration time
         expiry = datetime.now() + timedelta(hours=expires_in_hours)
         expiry_timestamp = int(expiry.timestamp())
-        builder.add_fact(biscuit.Fact(f'expiry({expiry_timestamp})'))
+        builder.add_fact(biscuit.Fact('expiry({expiry})', {'expiry': expiry_timestamp}))
         
         # Add checks
-        builder.add_check(biscuit.Check(f'check if user("{user_id}")'))
-        builder.add_check(biscuit.Check(f'check if time($time), expiry($expiry), $time <= $expiry'))
+        builder.add_check(biscuit.Check('check if user({user_id})', {'user_id': user_id}))
+        builder.add_check(biscuit.Check('check if time($time), expiry($expiry), $time <= $expiry'))
         
         token = builder.build(self.private_key)
         return token.to_base64()
@@ -68,22 +68,23 @@ class BiscuitGenerator:
         builder = biscuit.BiscuitBuilder()
         
         # Add user fact
-        builder.add_fact(biscuit.Fact(f'user("{user_id}")'))
+        builder.add_fact(biscuit.Fact('user({user_id})', {'user_id': user_id}))
         
         # Add resource facts
         for resource in resources:
-            builder.add_fact(biscuit.Fact(f'resource("{resource}")'))
+            builder.add_fact(biscuit.Fact('resource({resource})', {'resource': resource}))
         
         # Add operation facts
         for operation in operations:
-            builder.add_fact(biscuit.Fact(f'operation("{operation}")'))
+            builder.add_fact(biscuit.Fact('operation({operation})', {'operation': operation}))
         
         # Add authorization rule
-        builder.add_rule(biscuit.Rule('allow($user, $resource, $operation) <- '
-                        f'user($user), resource($resource), operation($operation)'))
+        builder.add_rule(biscuit.Rule(
+            'allow($user, $resource, $operation) <- user($user), resource($resource), operation($operation)'
+        ))
         
         # Add check to ensure proper authorization
-        builder.add_check(biscuit.Check(f'check if allow("{user_id}", $resource, $operation)'))
+        builder.add_check(biscuit.Check('check if allow({user_id}, $resource, $operation)', {'user_id': user_id}))
         
         token = builder.build(self.private_key)
         return token.to_base64()
@@ -94,30 +95,39 @@ class BiscuitGenerator:
         builder = biscuit.BiscuitBuilder()
         
         # Add identity facts
-        builder.add_fact(biscuit.Fact(f'user("{user_id}")'))
-        builder.add_fact(biscuit.Fact(f'role("{role}")'))
-        builder.add_fact(biscuit.Fact(f'department("{department}")'))
-        builder.add_fact(biscuit.Fact(f'resource("{resource}")'))
+        builder.add_fact(biscuit.Fact('user({user_id})', {'user_id': user_id}))
+        builder.add_fact(biscuit.Fact('role({role})', {'role': role}))
+        builder.add_fact(biscuit.Fact('department({department})', {'department': department}))
+        builder.add_fact(biscuit.Fact('resource({resource})', {'resource': resource}))
         
+        params = {'user_id': user_id, 'resource': resource, 'department': department}
         # Add role-based rules
         if role == "admin":
-            builder.add_rule(biscuit.Rule(f'allow("{user_id}", "{resource}", "read") <- '
-                           f'user("{user_id}"), role("admin"), resource("{resource}")'))
-            builder.add_rule(biscuit.Rule(f'allow("{user_id}", "{resource}", "write") <- '
-                           f'user("{user_id}"), role("admin"), resource("{resource}")'))
-            builder.add_rule(biscuit.Rule(f'allow("{user_id}", "{resource}", "delete") <- '
-                           f'user("{user_id}"), role("admin"), resource("{resource}")'))
+            for op in ("read", "write", "delete"):
+                builder.add_rule(biscuit.Rule(
+                    f'allow({{user_id}}, {{resource}}, "{op}") <- '
+                    'user({user_id}), role("admin"), resource({resource})',
+                    {'user_id': user_id, 'resource': resource},
+                ))
         elif role == "manager":
-            builder.add_rule(biscuit.Rule(f'allow("{user_id}", "{resource}", "read") <- '
-                           f'user("{user_id}"), role("manager"), department("{department}"), resource("{resource}")'))
-            builder.add_rule(biscuit.Rule(f'allow("{user_id}", "{resource}", "write") <- '
-                           f'user("{user_id}"), role("manager"), department("{department}"), resource("{resource}")'))
+            for op in ("read", "write"):
+                builder.add_rule(biscuit.Rule(
+                    f'allow({{user_id}}, {{resource}}, "{op}") <- '
+                    'user({user_id}), role("manager"), department({department}), resource({resource})',
+                    params,
+                ))
         else:
-            builder.add_rule(biscuit.Rule(f'allow("{user_id}", "{resource}", "read") <- '
-                           f'user("{user_id}"), role("user"), resource("{resource}")'))
+            builder.add_rule(biscuit.Rule(
+                'allow({user_id}, {resource}, "read") <- '
+                'user({user_id}), role("user"), resource({resource})',
+                {'user_id': user_id, 'resource': resource},
+            ))
         
         # Add authorization check
-        builder.add_check(biscuit.Check(f'check if allow("{user_id}", "{resource}", $operation)'))
+        builder.add_check(biscuit.Check(
+            'check if allow({user_id}, {resource}, $operation)',
+            {'user_id': user_id, 'resource': resource},
+        ))
         
         token = builder.build(self.private_key)
         return token.to_base64()
@@ -126,18 +136,13 @@ class BiscuitGenerator:
         """Get the public key for token verification."""
         if hasattr(self, 'keypair'):
             return self.keypair.public_key.to_bytes().hex()
-        else:
-            # For keys loaded from hex, we need to extract the public key
-            keypair = biscuit.KeyPair()
-            return keypair.public_key.to_bytes().hex()
+        raise RuntimeError("No keypair initialized on BiscuitGenerator")
     
     def get_public_key_object(self):
         """Get the public key object for verification."""
         if hasattr(self, 'keypair'):
             return self.keypair.public_key
-        else:
-            keypair = biscuit.KeyPair()
-            return keypair.public_key
+        raise RuntimeError("No keypair initialized on BiscuitGenerator")
     
     def create_custom_token(self, facts: List[str], rules: Optional[List[str]] = None, 
                           checks: Optional[List[str]] = None) -> str:
@@ -211,8 +216,8 @@ class BiscuitGenerator:
             import time
             authorizer = biscuit.AuthorizerBuilder(f'time({int(time.time())});').build(verified_token)
             
-            # Extract existing facts
-            existing_facts = []
+            # Extract existing facts using .terms (biscuit-python 0.4.0) with .data fallback
+            existing_facts: List[tuple[str, object]] = []
             
             # Extract common fact types
             fact_queries = [
@@ -228,35 +233,36 @@ class BiscuitGenerator:
                 try:
                     results = authorizer.query(biscuit.Rule(query))
                     for result in results:
-                        if hasattr(result, 'data') and len(result.data) > 0:
-                            value = result.data[0]
-                            existing_facts.append(f'{fact_type}("{value}")')
-                except:
+                        if hasattr(result, 'terms') and len(result.terms) > 0:
+                            existing_facts.append((fact_type, result.terms[0]))
+                        elif hasattr(result, 'data') and len(result.data) > 0:
+                            existing_facts.append((fact_type, result.data[0]))
+                except Exception:
                     pass  # Skip facts that don't exist
             
-            # Create new token with all facts (existing + mTLS) in single block
-            all_facts = existing_facts.copy()
+            # Build new single-block token with parameterized facts and checks
+            builder = biscuit.BiscuitBuilder()
+            for fact_type, value in existing_facts:
+                builder.add_fact(biscuit.Fact(f'{fact_type}({{val}})', {'val': value}))
             
             # Add mTLS attestation facts
-            all_facts.append(f'mtls_client("{client_identity}")')
-            all_facts.append(f'mtls_audience("{server_audience}")')
+            builder.add_fact(biscuit.Fact('mtls_client({client})', {'client': client_identity}))
+            builder.add_fact(biscuit.Fact('mtls_audience({audience})', {'audience': server_audience}))
             
             # Add timestamp when attestation was created
             attestation_time = int(time.time())
-            all_facts.append(f'attestation_time({attestation_time})')
+            builder.add_fact(biscuit.Fact('attestation_time({ts})', {'ts': attestation_time}))
             
-            # Add additional facts if provided
+            # Add additional raw Datalog facts if provided
             if additional_facts:
-                all_facts.extend(additional_facts)
+                for fact_str in additional_facts:
+                    builder.add_fact(biscuit.Fact(fact_str))
             
             # Create checks for mTLS attestation
-            checks = [
-                f'check if mtls_client("{client_identity}")',
-                f'check if mtls_audience("{server_audience}")'
-            ]
+            builder.add_check(biscuit.Check('check if mtls_client({client})', {'client': client_identity}))
+            builder.add_check(biscuit.Check('check if mtls_audience({audience})', {'audience': server_audience}))
             
-            # Create new single-block token with all facts
-            new_token = self.create_custom_token(all_facts, checks=checks)
+            new_token = builder.build(self.private_key).to_base64()
             
             return new_token
             

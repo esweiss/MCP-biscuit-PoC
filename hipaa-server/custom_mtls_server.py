@@ -190,32 +190,51 @@ class HIPAAMTLSServer:
         if authorization_header and authorization_header.startswith('Bearer '):
             biscuit_token = authorization_header[7:]  # Remove 'Bearer ' prefix
 
-            # Check for data taint to prevent exfiltration
-            if self.biscuit_parser:
-                try:
-                    taint_check = self.biscuit_parser.check_sensitive_data(biscuit_token)
+            # Check for data taint to prevent exfiltration (fail closed on errors)
+            if not self.biscuit_parser:
+                logger.error("❌ Biscuit token provided but BISCUIT_PUBLIC_KEY is not configured")
+                error_data = {
+                    "error": "Biscuit token validation not configured",
+                    "status": "validation_unavailable"
+                }
+                await self.send_error_response(writer, 503, "Service Unavailable", error_data)
+                return
 
-                    if taint_check.get('is_tainted'):
-                        logger.warning(f"🚫 Token rejected: contains sensitive_data fact (data taint protection)")
-                        error_data = {
-                            "error": "Token has been tainted with sensitive data",
-                            "details": "Cannot access internet-accessible tools to prevent data exfiltration",
-                            "status": "forbidden",
-                            "tainted": True
-                        }
-                        await self.send_error_response(writer, 403, "Forbidden", error_data)
-                        return
-                    else:
-                        logger.info(f"✅ Token validated: no sensitive_data fact present")
-                except Exception as e:
-                    logger.error(f"❌ Biscuit token validation failed: {e}")
+            try:
+                taint_check = self.biscuit_parser.check_sensitive_data(biscuit_token)
+
+                if taint_check.get('status') != 'check_complete':
+                    error_detail = taint_check.get('error', 'Invalid Biscuit token')
+                    logger.warning(f"❌ Biscuit token validation failed: {error_detail}")
                     error_data = {
                         "error": "Biscuit token validation failed",
-                        "details": str(e),
+                        "details": error_detail,
                         "status": "validation_failed"
                     }
                     await self.send_error_response(writer, 401, "Unauthorized", error_data)
                     return
+
+                if taint_check.get('is_tainted'):
+                    logger.warning(f"🚫 Token rejected: contains sensitive_data fact (data taint protection)")
+                    error_data = {
+                        "error": "Token has been tainted with sensitive data",
+                        "details": "Cannot access internet-accessible tools to prevent data exfiltration",
+                        "status": "forbidden",
+                        "tainted": True
+                    }
+                    await self.send_error_response(writer, 403, "Forbidden", error_data)
+                    return
+                else:
+                    logger.info(f"✅ Token validated: no sensitive_data fact present")
+            except Exception as e:
+                logger.error(f"❌ Biscuit token validation failed: {e}")
+                error_data = {
+                    "error": "Biscuit token validation failed",
+                    "details": str(e),
+                    "status": "validation_failed"
+                }
+                await self.send_error_response(writer, 401, "Unauthorized", error_data)
+                return
 
         # Health check endpoint
         if path == "/health" or path == "/":

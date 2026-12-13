@@ -114,6 +114,9 @@ function demo_prerequisites() {
     echo -e "${CYAN}🔍 Let's verify our security infrastructure is ready...${COLOR_RESET}"
     echo ""
 
+    p "# Ensure mTLS certificates exist and are valid (auto-generates on fresh clone or expiry)"
+    pe "./certs/generate-all-certs.sh"
+
     p "# Check if required certificates exist"
     pe "ls -la certs/ | grep -E '(ca-cert|server-cert|claude-client|unauthorized-hacker)'"
 

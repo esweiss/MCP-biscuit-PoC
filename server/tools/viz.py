@@ -25,6 +25,11 @@ def default_serializer(obj):
         return float(obj)
     return str(obj)
 
+def quote_pg_ident(identifier: str) -> str:
+    """Safely double-quote a PostgreSQL identifier."""
+    return '"' + identifier.replace('"', '""') + '"'
+
+
 async def get_query_metadata(conn_id, sql_query):
     """
     Analyze a SQL query and produce metadata about the results.
@@ -50,51 +55,53 @@ async def get_query_metadata(conn_id, sql_query):
     }
     
     async with db.get_connection(conn_id) as conn:
-        # --- Parse query AST ---
-        try:
-            ast = parse_one(sql_query)
-            group_exprs = ast.args.get("group", [])
-            if group_exprs:
-                metadata["groupBy"] = [
-                    g.name for g in group_exprs if isinstance(g, exp.Column)
-                ]
-        except Exception as e:
-            logger.error(f"AST parse failed: {e}")
-    
-        # --- Get column names and types ---
-        stmt = await conn.prepare(sql_query)
-        column_attrs = stmt.get_attributes()
-    
-        for col in column_attrs:
-            logical_type = pg_type_to_logical(col.type)
-            field_meta = {"name": col.name, "type": logical_type}
-    
-            # Optional: try to get stats
-            if logical_type == "nominal":
-                query = f"SELECT COUNT(DISTINCT {col.name}) FROM ({sql_query}) AS subq"
-                try:
-                    result = await conn.fetchval(query)
-                    field_meta["unique"] = result
-                except Exception:
-                    pass
-    
-            elif logical_type == "temporal":
-                query = f"SELECT MIN({col.name}), MAX({col.name}) FROM ({sql_query}) AS subq"
-                try:
-                    result = await conn.fetchrow(query)
-                    if result:
-                        field_meta["range"] = [result[0], result[1]]
-                except Exception:
-                    pass
-    
-            metadata["fields"].append(field_meta)
-    
-        # --- Row count ---
-        try:
-            result = await conn.fetchval(f"SELECT COUNT(*) FROM ({sql_query}) AS subq")
-            metadata["rowCount"] = result
-        except Exception as e:
-            logger.error(f"Row count failed: {e}")
+        async with conn.transaction(readonly=True):
+            # --- Parse query AST ---
+            try:
+                ast = parse_one(sql_query)
+                group_exprs = ast.args.get("group", [])
+                if group_exprs:
+                    metadata["groupBy"] = [
+                        g.name for g in group_exprs if isinstance(g, exp.Column)
+                    ]
+            except Exception as e:
+                logger.error(f"AST parse failed: {e}")
+
+            # --- Get column names and types ---
+            stmt = await conn.prepare(sql_query)
+            column_attrs = stmt.get_attributes()
+
+            for col in column_attrs:
+                logical_type = pg_type_to_logical(col.type)
+                field_meta = {"name": col.name, "type": logical_type}
+                quoted_col = quote_pg_ident(col.name)
+
+                # Optional: try to get stats
+                if logical_type == "nominal":
+                    query = f"SELECT COUNT(DISTINCT {quoted_col}) FROM ({sql_query}) AS subq"
+                    try:
+                        result = await conn.fetchval(query)
+                        field_meta["unique"] = result
+                    except Exception:
+                        pass
+
+                elif logical_type == "temporal":
+                    query = f"SELECT MIN({quoted_col}), MAX({quoted_col}) FROM ({sql_query}) AS subq"
+                    try:
+                        result = await conn.fetchrow(query)
+                        if result:
+                            field_meta["range"] = [result[0], result[1]]
+                    except Exception:
+                        pass
+
+                metadata["fields"].append(field_meta)
+
+            # --- Row count ---
+            try:
+                result = await conn.fetchval(f"SELECT COUNT(*) FROM ({sql_query}) AS subq")
+                metadata["rowCount"] = result
+            except Exception as e:
+                logger.error(f"Row count failed: {e}")
 
     return json.dumps(metadata, indent=2, default=default_serializer)
 

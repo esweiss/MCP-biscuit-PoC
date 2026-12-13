@@ -6,6 +6,7 @@ Provides the core BiscuitParser class for programmatic use.
 """
 
 from datetime import datetime, timezone
+import re
 from typing import Dict, List, Optional, Any
 import biscuit_auth as biscuit
 
@@ -133,25 +134,34 @@ class BiscuitParser:
             # Parse and verify the token
             verified_token = biscuit.Biscuit.from_base64(token_b64, self.public_key)
             
-            # biscuit-python 0.4.0 uses AuthorizerBuilder instead of Authorizer constructor
+            # biscuit-python 0.4.0 uses AuthorizerBuilder with parameterized bindings
+            # to prevent Datalog injection from untrusted inputs
             current_timestamp = int(current_time.timestamp())
-            authorizer = biscuit.AuthorizerBuilder(f"""
+            authorizer = biscuit.AuthorizerBuilder(
+                """
                 time({current_timestamp});
-                resource("{resource}");
-                operation("{operation}");
-                request_user("{user_id}");
+                resource({resource});
+                operation({operation});
+                request_user({user_id});
 
                 // Allow if token grants permission
-                allow if user("{user_id}"), resource("{resource}"), operation("{operation}");
+                allow if user({user_id}), resource({resource}), operation({operation});
 
                 // Allow with role-based rules
-                allow if user("{user_id}"), role($role), resource("{resource}"),
-                         allow("{user_id}", "{resource}", "{operation}");
+                allow if user({user_id}), role($role), resource({resource}),
+                         allow({user_id}, {resource}, {operation});
 
                 // Time-based authorization
-                allow if user("{user_id}"), resource("{resource}"), operation("{operation}"),
+                allow if user({user_id}), resource({resource}), operation({operation}),
                          time($time), expiry($exp), $time <= $exp;
-            """).build(verified_token)
+                """,
+                {
+                    "current_timestamp": current_timestamp,
+                    "resource": resource,
+                    "operation": operation,
+                    "user_id": user_id,
+                },
+            ).build(verified_token)
             
             # Perform authorization
             auth_result = authorizer.authorize()
@@ -594,26 +604,28 @@ class BiscuitParser:
                 "fact_found": False
             }
 
+        if not re.fullmatch(r'[a-zA-Z_][a-zA-Z0-9_]*', fact_check):
+            return {
+                "status": "check_error",
+                "error": f"Invalid fact predicate name: {fact_check!r}",
+                "fact_found": False
+            }
+
         try:
             verified_token = biscuit.Biscuit.from_base64(token_b64, self.public_key)
 
-            # Inspect all blocks for the fact
+            # Inspect all blocks for a top-level fact predicate statement.
+            # Biscuit reconstructs block_source from the compiled AST (one statement per line, no comments).
+            fact_pattern = re.compile(rf'^\s*{re.escape(fact_check)}\s*\(', re.MULTILINE)
             fact_found = False
             found_in_block = None
 
             for i in range(verified_token.block_count()):
-                try:
-                    block_source = verified_token.block_source(i)
-
-                    # Check if the fact appears in the block source
-                    # Look for patterns like "sensitive_data(1)" or "sensitive_data($v)"
-                    if f"{fact_check}(" in block_source:
-                        fact_found = True
-                        found_in_block = i
-                        break
-                except Exception as e:
-                    # Continue checking other blocks if one fails
-                    continue
+                block_source = verified_token.block_source(i)
+                if fact_pattern.search(block_source):
+                    fact_found = True
+                    found_in_block = i
+                    break
 
             return {
                 "status": "check_complete",

@@ -76,7 +76,10 @@ This creates an **information flow control** mechanism where tokens carry eviden
 - uv package manager
 
 ### Setup
-Follow the setup instructions in [SCRIPT.md]
+Follow the setup instructions in [SCRIPT.md](SCRIPT.md). On a fresh clone, generate the local mTLS certificates (or let `./demo_magic_security.sh` / `setup_enhanced_security_demo.py` generate them automatically):
+```bash
+./certs/generate-all-certs.sh
+```
 
 ## 📁 Project Structure
 

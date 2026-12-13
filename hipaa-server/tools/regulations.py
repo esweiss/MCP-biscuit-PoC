@@ -14,7 +14,6 @@ from typing import Dict, Any, Optional
 import httpx
 
 import sys
-from pathlib import Path
 
 # Add parent directory to path
 parent_dir = Path(__file__).parent.parent
@@ -148,10 +147,19 @@ def authenticate_token(biscuit_token: Optional[str]) -> Dict[str, Any]:
                 "error": f"Parser initialization failed: {str(e)}"
             }
 
-        # Check for sensitive_data taint before proceeding
+        # Check for sensitive_data taint before proceeding (fail closed on errors)
         # This prevents data exfiltration via internet-accessible tools
         try:
             taint_check = parser.check_sensitive_data(biscuit_token)
+
+            if taint_check.get("status") != "check_complete":
+                error_msg = taint_check.get("error", "Token verification failed during taint check")
+                logger.warning(f"❌ Token rejected during taint check: {error_msg}")
+                return {
+                    "status": "taint_check_failed",
+                    "authenticated": False,
+                    "error": error_msg
+                }
 
             if taint_check.get("is_tainted"):
                 logger.warning("🚫 Token rejected: contains sensitive_data fact (data taint protection)")
@@ -162,9 +170,12 @@ def authenticate_token(biscuit_token: Optional[str]) -> Dict[str, Any]:
                     "error": "Token has been tainted with sensitive data. Cannot access internet-accessible tools to prevent data exfiltration."
                 }
         except Exception as e:
-            logger.error(f"Error checking for sensitive_data taint: {e}")
-            # Continue with verification even if taint check fails
-            # This ensures service availability
+            logger.error(f"Error checking for sensitive_data taint (failing closed): {e}")
+            return {
+                "status": "taint_check_error",
+                "authenticated": False,
+                "error": f"Taint check failed: {str(e)}"
+            }
 
         try:
             facts = parser.verify_and_extract_facts(biscuit_token)
@@ -239,8 +250,7 @@ async def check_hipaa_updates(biscuit_token: str) -> str:
             response.raise_for_status()
             new_data = response.json()
 
-        # Load cached data
-        cached_data = cache.load_cached_data()
+        # Load cached metadata
         metadata = cache.get_metadata()
 
         # Check for changes

@@ -1,5 +1,4 @@
 # server/tools/query.py
-import pdb;
 from server.config import mcp
 from mcp.server.fastmcp import Context
 from server.logging_config import get_logger
@@ -8,7 +7,7 @@ import os
 
 logger = get_logger("pg-mcp.tools.query")
 
-async def execute_query(query: str, conn_id: str, params=None, facts=None, ctx=Context):
+async def execute_query(query: str, conn_id: str, params=None, facts=None, ctx: Context | None = None):
     """
     Execute a read-only SQL query against the PostgreSQL database.
     
@@ -38,63 +37,53 @@ async def execute_query(query: str, conn_id: str, params=None, facts=None, ctx=C
     logger.info(f"\n facts = {facts}")
     
     async with db.get_connection(conn_id) as conn:
-        # Set session parameters for Row-Level Security
-        logger.info(f"Biscuit token verification status: {facts.get('status') if facts else 'No token'}")
+        async with conn.transaction(readonly=True):
+            # Set session parameters for Row-Level Security
+            logger.info(f"Biscuit token verification status: {facts.get('status') if facts else 'No token'}")
 
-        # For RLS to work, we must extract the patient_name from the token
-        # If no valid token or no patient name in token, RLS should block all access
-        patient_name = None
+            # For RLS to work, we must extract the patient_name from the token
+            # If no valid token or no patient name in token, RLS should block all access
+            patient_name = None
 
-        if facts and facts.get('status') in ['verified', 'verified_with_facts'] and 'facts' in facts:
-            logger.info(f"Token verified, extracting patient name from facts")
-            patient_names_facts = facts['facts'].get('patient_names', [])
-            if patient_names_facts:
-                # Extract from first fact if available
-                if hasattr(patient_names_facts[0], 'terms') and patient_names_facts[0].terms:
-                    patient_name = patient_names_facts[0].terms[0]
-                    logger.info(f"Extracted patient name from token: {patient_name}")
+            if facts and facts.get('status') in ['verified', 'verified_with_facts'] and 'facts' in facts:
+                logger.info("Token verified, extracting patient name from facts")
+                patient_names_facts = facts['facts'].get('patient_names', [])
+                if patient_names_facts:
+                    # Extract from first fact if available
+                    if hasattr(patient_names_facts[0], 'terms') and patient_names_facts[0].terms:
+                        patient_name = patient_names_facts[0].terms[0]
+                        logger.info(f"Extracted patient name from token: {patient_name}")
+                    else:
+                        patient_name = str(patient_names_facts[0])
+                        logger.info(f"Using string representation: {patient_name}")
                 else:
-                    patient_name = str(patient_names_facts[0])
-                    logger.info(f"Using string representation: {patient_name}")
+                    logger.warning("Token verified but no patient_names facts found")
             else:
-                logger.warning("Token verified but no patient_names facts found")
-        else:
-            logger.warning("No valid token provided or token verification failed")
+                logger.warning("No valid token provided or token verification failed")
 
-        # Only set session parameter if we have a valid patient name from token
-        if patient_name:
-            logger.info(f"Setting session parameter for RLS: {patient_name}")
+            # Use transaction-local set_config (is_local=true) so RLS state never
+            # leaks across pooled connections. Explicitly clear when no patient_name
+            # is present so PostgreSQL RLS enforces default-deny.
             try:
-                # Set app.patient_name as expected by the RLS policy
-                # Use the 3rd parameter = false to set for the current session only
-                await conn.execute("SELECT set_config('app.patient_name', $1, false)", patient_name)
-                logger.info("Successfully set app.patient_name session parameter")
+                if patient_name:
+                    logger.info(f"Setting transaction-local RLS parameter: {patient_name}")
+                    await conn.execute("SELECT set_config('app.patient_name', $1, true)", patient_name)
+                    logger.info("Successfully set app.patient_name transaction-local parameter")
+                else:
+                    logger.warning("No patient name available - clearing app.patient_name so RLS blocks access")
+                    await conn.execute("SELECT set_config('app.patient_name', '', true)")
             except Exception as e:
-                logger.error(f"Could not set session parameter: {e}")
-                # If the custom parameter doesn't exist, let's create it by setting it
-                try:
-                    # This should work even if the parameter isn't pre-defined
-                    logger.info("Attempting to set parameter using direct assignment")
-                    await conn.execute(f"SET app.patient_name = '{patient_name}'")
-                    logger.info("Successfully set app.patient_name using SET")
-                except Exception as e2:
-                    logger.error(f"Both set_config and SET failed: {e2}")
-                    raise Exception(f"Failed to set RLS parameter: {e2}")
-        else:
-            logger.warning("No patient name available - RLS will block all access")
-            # Don't set any parameter - this will cause RLS to block access as expected
+                logger.error(f"Failed to set RLS parameter: {e}")
+                raise RuntimeError(f"Failed to set RLS parameter: {e}") from e
 
-        # Ensure we're in read-only mode
-        await conn.execute("SET TRANSACTION READ ONLY")
-
-        # Execute the query
-        try:
-            records = await conn.fetch(query, *(params or []))
-            return [dict(record) for record in records]
-        except Exception as e:
-            # Log the error but don't couple to specific error types
-            logger.error(f"Query execution error: {e}")
-            raise
+            # Execute the query inside the read-only transaction
+            try:
+                records = await conn.fetch(query, *(params or []))
+                return [dict(record) for record in records]
+            except Exception as e:
+                # Log the error but don't couple to specific error types
+                logger.error(f"Query execution error: {e}")
+                raise
 
 def authenticate_token(biscuit_token: str):
     public_key = os.getenv('BISCUIT_PUBLIC_KEY')
@@ -166,21 +155,15 @@ def register_query_tools():
                         "token": attenuated_token
                     }
                 else:
-                    logger.error(f"Token attenuation failed: {attenuation_result.get('error', 'Unknown error')}")
-                    return {
-                        "data": query_results,
-                        "token": biscuit_token,
-                        "error": f"Token attenuation failed: {attenuation_result.get('error', 'Unknown error')}"
-                    }
+                    error_msg = attenuation_result.get('error', 'Unknown error')
+                    logger.error(f"Token attenuation failed (failing closed): {error_msg}")
+                    raise RuntimeError(f"Refusing to return sensitive data: token attenuation failed ({error_msg})")
 
+            except RuntimeError:
+                raise
             except Exception as e:
-                logger.error(f"Exception during token attenuation: {e}")
-                # Return results without token attenuation if it fails
-                return {
-                    "data": query_results,
-                    "token": biscuit_token,
-                    "error": f"Token attenuation exception: {str(e)}"
-                }
+                logger.error(f"Exception during token attenuation (failing closed): {e}")
+                raise RuntimeError(f"Refusing to return sensitive data: token attenuation failed ({e})") from e
         else:
             logger.info("Query returned no data - no token attenuation needed")
             return {

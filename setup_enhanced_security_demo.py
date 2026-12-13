@@ -18,35 +18,20 @@ import subprocess
 from pathlib import Path
 
 def check_certificates():
-    """Check if required certificates exist."""
+    """Ensure required mTLS certificates exist and are unexpired, generating them if needed."""
     print("🔐 Checking certificates...")
-    
-    cert_files = [
-        "certs/ca-cert.pem",
-        "certs/server-cert.pem", 
-        "certs/server-key.pem",
-        "certs/claude-client-cert.pem",
-        "certs/claude-client-key.pem"
-    ]
-    
-    missing_files = []
-    for cert_file in cert_files:
-        if not Path(cert_file).exists():
-            missing_files.append(cert_file)
-    
-    if missing_files:
-        print("❌ Missing certificate files:")
-        for file in missing_files:
-            print(f"   • {file}")
-        print("\n🔧 Generate certificates with:")
-        print("   cd certs")
-        print("   ./create-ca.sh")
-        print("   ./create-server-cert.sh")
-        print("   ./create-client-cert.sh claude-client")
+
+    gen_script = Path("certs/generate-all-certs.sh")
+    if not gen_script.exists():
+        print(f"❌ Certificate generator script not found: {gen_script}")
         return False
-    else:
-        print("✅ All certificates found")
+
+    try:
+        subprocess.run([str(gen_script)], check=True)
         return True
+    except subprocess.CalledProcessError as e:
+        print(f"❌ Failed to generate certificates: {e}")
+        return False
 
 def setup_biscuit_keys():
     """Setup Biscuit keys in environment."""

@@ -97,4 +97,14 @@ CLAUDE.local.md
 MANUAL_DEMO_GUIDE.md
 
 # Demo-related documentation
-DEMO_MAGIC_README.mdhipaa-server/cache/
+DEMO_MAGIC_README.md
+
+# Cached HIPAA regulations
+hipaa-server/cache/
+
+# Generated mTLS certificates and private keys (regenerate via certs/generate-all-certs.sh)
+certs/*.pem
+certs/*.srl
+certs/*.csr
+certs/*.cnf
+
