@@ -7,17 +7,17 @@ Enforces mutual TLS client authentication and Biscuit data-taint protection.
 import asyncio
 import logging
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Dict
 
 # Allow running directly as `python hipaa-server/custom_mtls_server.py`
 sys.path.append(str(Path(__file__).parent.parent))
 sys.path.insert(0, str(Path(__file__).parent))
 
 from config import mcp
-from server.mtls_base import BaseMTLSHTTPServer
 from tools.regulations import register_regulations_tools
+
+from server.mtls_base import BaseMTLSHTTPServer
 
 logging.basicConfig(
     level=logging.INFO,
@@ -52,7 +52,7 @@ class HIPAAMTLSServer(BaseMTLSHTTPServer):
         writer: asyncio.StreamWriter,
         method: str,
         path: str,
-        headers: Dict[str, str],
+        headers: dict[str, str],
         body: bytes,
         client_identity: str,
     ) -> None:
@@ -128,7 +128,7 @@ class HIPAAMTLSServer(BaseMTLSHTTPServer):
                     "status": "healthy",
                     "server": "HIPAA MCP Server with mTLS",
                     "client_identity": client_identity,
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "timestamp": datetime.now(UTC).isoformat(),
                 },
             )
         elif path == "/sse":
@@ -138,9 +138,7 @@ class HIPAAMTLSServer(BaseMTLSHTTPServer):
                 writer, method, path, headers, body, client_identity, streaming=False, timeout=10.0
             )
         else:
-            await self.send_error_response(
-                writer, 404, "Not Found", {"error": "Endpoint not found", "path": path}
-            )
+            await self.send_error_response(writer, 404, "Not Found", {"error": "Endpoint not found", "path": path})
 
 
 async def main() -> None:

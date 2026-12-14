@@ -38,9 +38,7 @@ def test_rls_pool_isolation_and_readonly():
         try:
             # 1. Authorized patient sees only their own rows
             erin_facts = authenticate_token(erin_token)
-            rows_erin = await execute_query(
-                'SELECT "Patient Name" FROM health_records', conn_id, facts=erin_facts
-            )
+            rows_erin = await execute_query('SELECT "Patient Name" FROM health_records', conn_id, facts=erin_facts)
             assert len(rows_erin) > 0
             assert all(r["Patient Name"] == "Erin oRTEga" for r in rows_erin)
 
@@ -56,7 +54,7 @@ def test_rls_pool_isolation_and_readonly():
             # 3. Valid different-patient token asking for Erin sees 0 rows
             david_tok = BiscuitGenerator(priv).create_custom_token(['patient_name("DAvID AndErSON")'])
             rows_cross = await execute_query(
-                "SELECT \"Patient Name\" FROM health_records WHERE \"Patient Name\" = 'Erin oRTEga'",
+                'SELECT "Patient Name" FROM health_records WHERE "Patient Name" = \'Erin oRTEga\'',
                 conn_id,
                 facts=authenticate_token(david_tok),
             )

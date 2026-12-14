@@ -11,7 +11,7 @@ import ssl
 import sys
 import traceback
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import anthropic
 import dotenv
@@ -37,10 +37,10 @@ def clean_sql_query(sql_query: str) -> str:
     return result
 
 
-def parse_pg_query_response(content_items: Any) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+def parse_pg_query_response(content_items: Any) -> tuple[list[dict[str, Any]], str | None]:
     """Extract row list and optional attenuated token from pg_query MCP tool response."""
-    rows: List[Dict[str, Any]] = []
-    attenuated_token: Optional[str] = None
+    rows: list[dict[str, Any]] = []
+    attenuated_token: str | None = None
 
     for item in content_items or []:
         text = getattr(item, "text", None)
@@ -70,12 +70,10 @@ def parse_pg_query_response(content_items: Any) -> Tuple[List[Dict[str, Any]], O
 
 async def generate_sql_with_anthropic(
     user_query: str, conn_id: str, session: ClientSession, api_key: str, model: str = DEFAULT_MODEL
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Generate SQL using Claude with the server's generate_sql prompt."""
     try:
-        prompt_response = await session.get_prompt(
-            "generate_sql", {"conn_id": conn_id, "nl_query": user_query}
-        )
+        prompt_response = await session.get_prompt("generate_sql", {"conn_id": conn_id, "nl_query": user_query})
         if not hasattr(prompt_response, "messages") or not prompt_response.messages:
             return {"success": False, "error": "Invalid prompt response from server"}
 
@@ -170,7 +168,7 @@ async def run_cli(default_use_tls: bool = False) -> None:
     print(f"Processing query: {args.query}")
 
     try:
-        sse_kwargs: Dict[str, Any] = {"url": pg_mcp_url}
+        sse_kwargs: dict[str, Any] = {"url": pg_mcp_url}
         if use_tls:
             print(f"Connecting to MCP server at {pg_mcp_url} with mTLS...")
             sse_kwargs["httpx_client_factory"] = _make_mtls_client_factory(args.cert_dir, args.client_name)
@@ -191,9 +189,7 @@ async def run_cli(default_use_tls: bool = False) -> None:
 
                 try:
                     print("Generating SQL query with Claude...")
-                    response_data = await generate_sql_with_anthropic(
-                        args.query, conn_id, session, anthropic_api_key
-                    )
+                    response_data = await generate_sql_with_anthropic(args.query, conn_id, session, anthropic_api_key)
                     if not response_data["success"]:
                         print(f"Error: {response_data.get('error', 'Unknown error')}")
                         if "response" in response_data:

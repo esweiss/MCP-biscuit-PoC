@@ -28,39 +28,31 @@ uv sync
 ```
 ## Step 3: Configure The Database
 
-You should see 2 files under "database", healthcare_data.sql and patients_user.sql .  Use these to set up postgres for the demo.
+You should see 3 SQL files under `database/`: `healthcare_data.sql`, `patients_user.sql`, and `patient_data_policy.sql`. Use these to set up PostgreSQL for the demo.
 
-First, log into postgres with your admininstrator credentials,
-Then run:
-```bash
+First, log into postgres with your administrator credentials and run:
+```sql
 CREATE DATABASE healthcare_data;
 ```
 
-Import the data with the command:
+Import the data:
 ```bash
 psql -U postgres -d healthcare_data -f database/healthcare_data.sql
 ```
 
-Then add the unprivileged user:
+Then add the unprivileged `patients` role:
 ```bash
-psql -U postgres -f database/healthcare_data.sql
+psql -U postgres -d healthcare_data -f database/patients_user.sql
 ```
 
-Finally. add the policy restricing row-level access to the healthcare_data table for the patients user:
+Finally, add the policy restricting row-level access on `health_records` for the `patients` role:
 ```bash
-psql -U postgres -f database/patient_data_policy.sql
+psql -U postgres -d healthcare_data -f database/patient_data_policy.sql
 ```
 
 ## Step 4: Configure Your Environment
 
-We need to set up your environment variables. There should be a `.env.example` file in the project - let's use that as our starting point:
-
-```bash
-# Copy the example file to create your .env
-cp .env.example .env
-```
-
-Now open the `.env` file in your favorite text editor and fill in your actual values:
+Create a `.env` file in the project root with your configuration:
 
 ```bash
 PG_MCP_URL=http://localhost:8000/sse
@@ -68,6 +60,11 @@ DATABASE_URL=postgresql://patients:patience@127.0.0.1:5432/healthcare_data
 ANTHROPIC_API_KEY=your_actual_anthropic_api_key_here
 BISCUIT_TOKEN=we'll_generate_this_next
 BISCUIT_PUBLIC_KEY=we'll_generate_this_too
+```
+
+For mTLS demos, also generate the local certificates (or run `./demo_magic_security.sh` / `uv run python setup_enhanced_security_demo.py`, which run this automatically):
+```bash
+./certs/generate-all-certs.sh
 ```
 
 Don't worry about the biscuit token and public key yet - we'll generate those in the next step!

@@ -15,11 +15,11 @@ from pathlib import Path
 # Add parent directory to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+# Load environment variables
+from dotenv import load_dotenv
 from mcp import ClientSession
 from mcp.client.sse import sse_client
 
-# Load environment variables
-from dotenv import load_dotenv
 load_dotenv()
 
 
@@ -55,19 +55,16 @@ async def main():
                     print(f"  - {tool.name}: {tool.description}")
 
                 # Test 1: Check for HIPAA updates
-                print("\n" + "="*80)
+                print("\n" + "=" * 80)
                 print("TEST 1: Checking for HIPAA updates")
-                print("="*80)
+                print("=" * 80)
 
-                result = await session.call_tool(
-                    "check_hipaa_updates",
-                    arguments={"biscuit_token": biscuit_token}
-                )
+                result = await session.call_tool("check_hipaa_updates", arguments={"biscuit_token": biscuit_token})
 
                 print("\n📊 Result:")
                 if result.content:
                     for content_item in result.content:
-                        if hasattr(content_item, 'text'):
+                        if hasattr(content_item, "text"):
                             response_data = json.loads(content_item.text)
                             print(json.dumps(response_data, indent=2))
 
@@ -80,22 +77,18 @@ async def main():
                                 print(f"\n❌ Error: {response_data.get('error')}")
 
                 # Test 2: Get HIPAA structure (Privacy Rule - Part 160)
-                print("\n" + "="*80)
+                print("\n" + "=" * 80)
                 print("TEST 2: Getting HIPAA Privacy Rule structure (Part 160)")
-                print("="*80)
+                print("=" * 80)
 
                 result = await session.call_tool(
-                    "get_hipaa_structure",
-                    arguments={
-                        "biscuit_token": biscuit_token,
-                        "section": "160"
-                    }
+                    "get_hipaa_structure", arguments={"biscuit_token": biscuit_token, "section": "160"}
                 )
 
                 print("\n📊 Result:")
                 if result.content:
                     for content_item in result.content:
-                        if hasattr(content_item, 'text'):
+                        if hasattr(content_item, "text"):
                             response_data = json.loads(content_item.text)
 
                             if response_data.get("success"):
@@ -114,13 +107,14 @@ async def main():
                                 print(f"❌ Error: {response_data.get('error')}")
                                 print(json.dumps(response_data, indent=2))
 
-                print("\n" + "="*80)
+                print("\n" + "=" * 80)
                 print("✅ All tests completed successfully!")
-                print("="*80)
+                print("=" * 80)
 
     except Exception as e:
         print(f"\n❌ Error: {e}")
         import traceback
+
         traceback.print_exc()
         return 1
 

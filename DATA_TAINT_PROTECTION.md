@@ -109,31 +109,23 @@ if query_results and len(query_results) > 0:
 
 ### HIPAA Server Implementation
 
-**File**: `hipaa-server/custom_mtls_server.py` (lines 188-218)
+**File**: `hipaa-server/custom_mtls_server.py` (`HIPAAMTLSServer`, inheriting `server/mtls_base.py`)
 
 ```python
-# Extract and validate Biscuit token if present (for data taint protection)
-authorization_header = headers.get('authorization', '')
-if authorization_header and authorization_header.startswith('Bearer '):
-    biscuit_token = authorization_header[7:]  # Remove 'Bearer ' prefix
+auth_header = headers.get("authorization", "")
+if auth_header.startswith("Bearer "):
+    biscuit_token = auth_header[7:]
+    taint_check = self.biscuit_parser.check_sensitive_data(biscuit_token)
 
-    # Check for data taint to prevent exfiltration
-    if self.biscuit_parser:
-        try:
-            taint_check = self.biscuit_parser.check_sensitive_data(biscuit_token)
+    if taint_check.get("status") != "check_complete":
+        # Fail closed on invalid/tampered tokens -> 401 Unauthorized
+        await self.send_error_response(writer, 401, "Unauthorized", ...)
+        return
 
-            if taint_check.get('is_tainted'):
-                logger.warning(f"🚫 Token rejected: contains sensitive_data fact (data taint protection)")
-                error_data = {
-                    "error": "Token has been tainted with sensitive data",
-                    "details": "Cannot access internet-accessible tools to prevent data exfiltration",
-                    "status": "forbidden",
-                    "tainted": True
-                }
-                await self.send_error_response(writer, 403, "Forbidden", error_data)
-                return
-            else:
-                logger.info(f"✅ Token validated: no sensitive_data fact present")
+    if taint_check.get("is_tainted"):
+        # Tainted token -> 403 Forbidden (data exfiltration blocked)
+        await self.send_error_response(writer, 403, "Forbidden", ...)
+        return
 ```
 
 ### BiscuitParser Methods
@@ -152,6 +144,7 @@ def check_sensitive_data(self, biscuit_token: str) -> dict:
             'sensitive_data_value': int (if tainted)
         }
     """
+
 
 def attenuate_with_sensitive_data(self, biscuit_token: str, value: int = 1) -> dict:
     """

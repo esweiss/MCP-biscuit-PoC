@@ -40,5 +40,5 @@ line-length = 120
 exclude = ["local", "*.ipynb"]
 
 [tool.ruff.lint]
-select = ["F", "E722"]
+select = ["F", "E722", "I", "UP", "B"]
 

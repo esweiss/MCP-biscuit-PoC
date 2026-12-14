@@ -93,9 +93,11 @@ MCP-biscuit-PoC/
 ├── 🔧 pyproject.toml                # Python dependencies
 ├── 🔐 biscuit_parser_module.py      # Core biscuit token operations
 ├── 🛠️ utilities/                    # Token generation and parsing tools
-├── 🖥️ server/                       # MCP server, mTLS proxy and implementation
-├── 🔒 certs/                        # Certificate Authority and mTLS certificates
+├── 🖥️ server/                       # MCP server, shared mTLS base, and proxy
+├── 🏥 hipaa-server/                 # HIPAA MCP server with data-taint protection
+├── 🔒 certs/                        # Certificate generation scripts (generated PEMs gitignored)
 ├── 👥 example-clients/              # Demo client applications
+├── 🧪 tests/                        # Automated pytest unit & RLS integration tests
 └── 💾 database/                     # Database setup scripts
 ```
 
@@ -151,6 +153,19 @@ Enhanced Token = {
 ```bash
 # Start the comprehensive interactive security demo
 ./demo_magic_security.sh
+```
+
+### ✅ Automated Tests & Linting
+```bash
+# Run unit tests
+uv run python run_all_security_tests.py -v
+
+# Run unit + live PostgreSQL RLS integration tests
+uv run python run_all_security_tests.py --integration -v
+
+# Lint and format check
+uv run ruff check .
+uv run ruff format --check .
 ```
 
 ### ✅ Individual Testing
@@ -213,14 +228,19 @@ This PoC demonstrates several important concepts:
 
 ### Time-Based Token Expiration
 ```python
-facts = ['patient_name("Erin oRTEga")', f'expiry({int(expiry.timestamp())})']
-checks = ['check if time($time), expiry($exp), $time <= $exp']
+facts = ['patient_name("Erin oRTEga")', f"expiry({int(expiry.timestamp())})"]
+checks = ["check if time($time), expiry($exp), $time <= $exp"]
 ```
 
 ### Role-Based Access Control with mTLS
 ```python
-facts = ['user("alice")', 'role("nurse")', 'department("cardiology")',
-         'mtls_client("nurse-workstation")', 'mtls_audience("mcp-server")']  
+facts = [
+    'user("alice")',
+    'role("nurse")',
+    'department("cardiology")',
+    'mtls_client("nurse-workstation")',
+    'mtls_audience("mcp-server")',
+]
 rules = ['allow($u, $r, "read") <- user($u), role("nurse"), resource($r)']
 ```
 

@@ -35,6 +35,7 @@ BISCUIT_PUBLIC_KEY=<public_key>
 **Verification**:
 ```python
 from utilities.biscuit_generator import BiscuitGenerator
+
 gen = BiscuitGenerator(private_key)
 assert gen.get_public_key() == public_key  # Must be True
 ```

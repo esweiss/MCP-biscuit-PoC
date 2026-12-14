@@ -7,7 +7,7 @@ import os
 import ssl
 import traceback
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 from biscuit_parser_module import BiscuitParser
 from server.tls_config import TLSConfig
@@ -37,11 +37,11 @@ class BaseMTLSHTTPServer:
         self.tls_config = TLSConfig(cert_dir)
         self.mcp_instance = mcp_instance
         self._sse_app: Any = None
-        self.server: Optional[asyncio.AbstractServer] = None
+        self.server: asyncio.AbstractServer | None = None
 
         public_key = os.getenv("BISCUIT_PUBLIC_KEY")
         if public_key:
-            self.biscuit_parser: Optional[BiscuitParser] = BiscuitParser(public_key)
+            self.biscuit_parser: BiscuitParser | None = BiscuitParser(public_key)
             logger.info("🔐 Biscuit token validation enabled")
         else:
             self.biscuit_parser = None
@@ -68,9 +68,7 @@ class BaseMTLSHTTPServer:
             server_key_name=self.server_key_name,
         )
 
-    async def _read_http_request(
-        self, reader: asyncio.StreamReader
-    ) -> Optional[Tuple[str, str, Dict[str, str], bytes]]:
+    async def _read_http_request(self, reader: asyncio.StreamReader) -> tuple[str, str, dict[str, str], bytes] | None:
         """Read HTTP/1.1 request line, headers, and exact Content-Length body."""
         header_bytes = b""
         while b"\r\n\r\n" not in header_bytes:
@@ -91,7 +89,7 @@ class BaseMTLSHTTPServer:
             raise ValueError("Invalid HTTP request line")
         method, path = parts[0], parts[1]
 
-        headers: Dict[str, str] = {}
+        headers: dict[str, str] = {}
         for line in lines[1:]:
             if ":" in line:
                 key, value = line.split(":", 1)
@@ -123,9 +121,7 @@ class BaseMTLSHTTPServer:
             client_cert_der = ssl_object.getpeercert(binary_form=True)
             if not client_cert_der:
                 logger.warning("❌ No client certificate provided")
-                await self.send_error_response(
-                    writer, 401, "Unauthorized", {"error": "Client certificate required"}
-                )
+                await self.send_error_response(writer, 401, "Unauthorized", {"error": "Client certificate required"})
                 return
 
             client_identity = self.tls_config.get_client_identity(client_cert_der)
@@ -158,9 +154,7 @@ class BaseMTLSHTTPServer:
             logger.error(f"❌ Error handling client {client_addr}: {e}")
             logger.error(traceback.format_exc())
             try:
-                await self.send_error_response(
-                    writer, 500, "Internal Server Error", {"error": "Internal server error"}
-                )
+                await self.send_error_response(writer, 500, "Internal Server Error", {"error": "Internal server error"})
             except Exception:
                 pass
         finally:
@@ -175,7 +169,7 @@ class BaseMTLSHTTPServer:
         writer: asyncio.StreamWriter,
         method: str,
         path: str,
-        headers: Dict[str, str],
+        headers: dict[str, str],
         body: bytes,
         client_identity: str,
     ) -> None:
@@ -187,7 +181,7 @@ class BaseMTLSHTTPServer:
         writer: asyncio.StreamWriter,
         method: str,
         path: str,
-        headers: Dict[str, str],
+        headers: dict[str, str],
         body: bytes,
         client_identity: str,
         streaming: bool = False,
@@ -239,7 +233,7 @@ class BaseMTLSHTTPServer:
                 while True:
                     try:
                         message = await asyncio.wait_for(send_queue.get(), timeout=timeout)
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         logger.warning(f"⏰ FastMCP ASGI timeout for {client_identity}")
                         break
 
@@ -287,7 +281,7 @@ class BaseMTLSHTTPServer:
                     pass
 
     async def send_json_response(
-        self, writer: asyncio.StreamWriter, status_code: int, status_text: str, data: Dict[str, Any]
+        self, writer: asyncio.StreamWriter, status_code: int, status_text: str, data: dict[str, Any]
     ) -> None:
         """Send JSON HTTP/1.1 response with explicit Connection: close."""
         json_bytes = json.dumps(data, indent=2).encode("utf-8")
@@ -297,12 +291,12 @@ class BaseMTLSHTTPServer:
             f"Content-Length: {len(json_bytes)}\r\n"
             f"Connection: close\r\n"
             f"\r\n"
-        ).encode("utf-8")
+        ).encode()
         writer.write(headers + json_bytes)
         await writer.drain()
 
     async def send_error_response(
-        self, writer: asyncio.StreamWriter, status_code: int, status_text: str, error_data: Dict[str, Any]
+        self, writer: asyncio.StreamWriter, status_code: int, status_text: str, error_data: dict[str, Any]
     ) -> None:
         """Send JSON error response."""
         await self.send_json_response(writer, status_code, status_text, error_data)
@@ -310,9 +304,7 @@ class BaseMTLSHTTPServer:
     async def start(self) -> None:
         """Start the mTLS HTTP server."""
         ssl_context = self.create_ssl_context()
-        self.server = await asyncio.start_server(
-            self.handle_client, self.host, self.port, ssl=ssl_context
-        )
+        self.server = await asyncio.start_server(self.handle_client, self.host, self.port, ssl=ssl_context)
         addr = self.server.sockets[0].getsockname()
         logger.info(f"🔒 {self.__class__.__name__} running on https://{addr[0]}:{addr[1]}")
         logger.info(f"📋 Authorized clients: {self.tls_config.authorized_clients}")

@@ -2,11 +2,14 @@
 import json
 from datetime import date, datetime
 from decimal import Decimal
-from sqlglot import parse_one, exp
+
+from sqlglot import exp, parse_one
+
 from server.config import mcp
 from server.logging_config import get_logger
 
 logger = get_logger("pg-mcp.tools.viz")
+
 
 def pg_type_to_logical(pg_type) -> str:
     """Maps PostgreSQL type to logical type."""
@@ -17,13 +20,15 @@ def pg_type_to_logical(pg_type) -> str:
         return "temporal"
     else:
         return "nominal"
-    
+
+
 def default_serializer(obj):
     if isinstance(obj, (datetime, date)):
         return obj.isoformat()
     if isinstance(obj, Decimal):
         return float(obj)
     return str(obj)
+
 
 def quote_pg_ident(identifier: str) -> str:
     """Safely double-quote a PostgreSQL identifier."""
@@ -33,7 +38,7 @@ def quote_pg_ident(identifier: str) -> str:
 async def get_query_metadata(conn_id, sql_query):
     """
     Analyze a SQL query and produce metadata about the results.
-    
+
     Args:
         conn_id: Database connection ID
         sql_query: The SQL query to analyze
@@ -42,18 +47,14 @@ async def get_query_metadata(conn_id, sql_query):
     """
     # Get database from mcp state
     db = mcp.state["db"]
-    
+
     # Sanitize SQL - remove trailing semicolon
     sql_query = sql_query.strip()
-    if sql_query.endswith(';'):
+    if sql_query.endswith(";"):
         sql_query = sql_query[:-1]
 
-    metadata = {
-        "fields": [],
-        "rowCount": 0,
-        "groupBy": []
-    }
-    
+    metadata = {"fields": [], "rowCount": 0, "groupBy": []}
+
     async with db.get_connection(conn_id) as conn:
         async with conn.transaction(readonly=True):
             # --- Parse query AST ---
@@ -61,9 +62,7 @@ async def get_query_metadata(conn_id, sql_query):
                 ast = parse_one(sql_query)
                 group_exprs = ast.args.get("group", [])
                 if group_exprs:
-                    metadata["groupBy"] = [
-                        g.name for g in group_exprs if isinstance(g, exp.Column)
-                    ]
+                    metadata["groupBy"] = [g.name for g in group_exprs if isinstance(g, exp.Column)]
             except Exception as e:
                 logger.error(f"AST parse failed: {e}")
 
@@ -105,6 +104,7 @@ async def get_query_metadata(conn_id, sql_query):
 
     return json.dumps(metadata, indent=2, default=default_serializer)
 
+
 def register_viz_tools():
     """Register visualization tools with the MCP server."""
     logger.debug("Registering vizualization tools")
@@ -113,11 +113,11 @@ def register_viz_tools():
     async def pg_metadata(conn_id: str, sql_query: str):
         """
         Analyzes a SQL query and produces visualization metadata.
-        
+
         Args:
             conn_id: Connection ID previously obtained from the connect tool
             sql_query: The SQL query to analyze
-            
+
         Returns:
             JSON metadata about the query results structure
         """

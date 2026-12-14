@@ -32,10 +32,12 @@ We have successfully implemented a complete mTLS security layer that provides:
 
 ### 2. Server Implementation
 
-**Files Modified/Added**:
-- `server/tls_config.py` - TLS configuration management
-- `server/mtls_middleware.py` - Client certificate verification middleware  
-- `server/app.py` - Updated to support TLS/mTLS
+**Files**:
+- `server/tls_config.py` - TLS context and authorized client identity management
+- `server/mtls_base.py` - Shared asyncio mTLS HTTP/1.1 + FastMCP ASGI base server
+- `server/custom_mtls_server.py` - Database mTLS MCP server (port 8443)
+- `hipaa-server/custom_mtls_server.py` - HIPAA mTLS MCP server with data-taint enforcement (port 9443)
+- `server/mtls_proxy.py` - mTLS reverse proxy forwarding to `server/app.py` (port 8000)
 
 **Key Features**:
 - SSL/TLS termination with server certificate
@@ -45,10 +47,12 @@ We have successfully implemented a complete mTLS security layer that provides:
 
 ### 3. Client Implementation
 
-**Files Added**:
+**Files**:
 - `example-clients/client_tls.py` - Client TLS configuration
-- `example-clients/claude_cli_tls.py` - TLS-enabled MCP client
-- `test_mtls.py` - Comprehensive mTLS test suite
+- `example-clients/claude_cli.py` - Unified Text-to-SQL MCP client (supports plain HTTP and `--tls`)
+- `example-clients/claude_cli_tls.py` - mTLS wrapper around `claude_cli.py`
+- `example-clients/mtls_biscuit_client.py` - mTLS + Biscuit attestation client (`httpx`)
+- `tests/` & `run_all_security_tests.py` - Automated `pytest` security test suite
 
 ## Security Model
 
@@ -119,10 +123,7 @@ Testing connection with unauthorized certificate...
 
 ```python
 # Authorized client identities
-authorized_clients = [
-    "claude-client",
-    "authorized-client"
-]
+authorized_clients = ["claude-client", "authorized-client"]
 ```
 
 ### Certificate Paths
@@ -144,23 +145,35 @@ ENABLE_TLS=false PYTHONPATH=. uv run python server/app.py
 
 ### Connecting with TLS Client
 ```bash
-cd example-clients
-uv run python claude_cli_tls.py "Show me database records"
+uv run python example-clients/claude_cli_tls.py "Show me database records"
 ```
 
 ### Running Tests
 ```bash
-uv run python test_mtls.py
+# Unit tests (no database required)
+uv run python run_all_security_tests.py -v
+
+# Unit + live PostgreSQL RLS integration tests
+uv run python run_all_security_tests.py --integration -v
 ```
 
 ## Certificate Management
 
-### Generating New Certificates
+Generated certificates and private keys (`certs/*.pem`, `certs/*.srl`) are gitignored so fresh clones create fresh credentials locally.
+
+### Generating All Certificates (Recommended)
+
+```bash
+# Idempotent: generates all required certs if missing or expired (use --force to rotate)
+./certs/generate-all-certs.sh
+```
+
+### Generating Individual Certificates
 
 ```bash
 cd certs
 
-# Create new CA (will recreate all certificates)
+# Create new CA (requires re-signing all server/client certs)
 ./create-ca.sh
 
 # Create new server certificate
@@ -243,9 +256,9 @@ Both servers use the same Certificate Authority and implement identical mTLS aut
 ```python
 # Authorized client identities (both servers)
 authorized_clients = [
-    "claude-client",      # Human/AI client
+    "claude-client",  # Human/AI client
     "authorized-client",  # Generic authorized client
-    "hipaa-server",       # HIPAA server for inter-server communication
+    "hipaa-server",  # HIPAA server for inter-server communication
 ]
 ```
 

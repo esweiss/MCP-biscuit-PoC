@@ -8,12 +8,14 @@ with client certificate information in HTTP headers.
 
 import asyncio
 import logging
-from typing import Optional, Dict
+
 import httpx
-from server.tls_config import TLSConfig
+
 from server.logging_config import get_logger
+from server.tls_config import TLSConfig
 
 logger = get_logger("mtls_proxy")
+
 
 class MTLSProxy:
     """
@@ -22,7 +24,7 @@ class MTLSProxy:
     """
 
     def __init__(self, downstream_url: str = "http://localhost:8000", port: int = 8443):
-        self.downstream_url = downstream_url.rstrip('/')
+        self.downstream_url = downstream_url.rstrip("/")
         self.port = port
         self.tls_config = TLSConfig()
 
@@ -30,7 +32,7 @@ class MTLSProxy:
         """Handle incoming client connection."""
         try:
             # Get client certificate from the TLS connection
-            transport = writer.get_extra_info('ssl_object')
+            transport = writer.get_extra_info("ssl_object")
             client_identity = None
 
             if transport:
@@ -62,15 +64,17 @@ class MTLSProxy:
             method, path, headers, body = self._parse_http_request(request_data)
 
             # Strip any client-supplied forwarding/identity headers before setting trusted ones
-            spoofable = {'x-client-cert-cn', 'x-client-cert-verified', 'x-forwarded-proto', 'x-forwarded-for'}
+            spoofable = {"x-client-cert-cn", "x-client-cert-verified", "x-forwarded-proto", "x-forwarded-for"}
             headers = {k: v for k, v in headers.items() if k.lower() not in spoofable}
-            peer = writer.get_extra_info('peername')
-            headers.update({
-                'X-Client-Cert-CN': client_identity,
-                'X-Client-Cert-Verified': 'true',
-                'X-Forwarded-Proto': 'https',
-                'X-Forwarded-For': peer[0] if peer else 'unknown',
-            })
+            peer = writer.get_extra_info("peername")
+            headers.update(
+                {
+                    "X-Client-Cert-CN": client_identity,
+                    "X-Client-Cert-Verified": "true",
+                    "X-Forwarded-Proto": "https",
+                    "X-Forwarded-For": peer[0] if peer else "unknown",
+                }
+            )
 
             # Forward request to downstream server
             await self._forward_request(writer, method, path, headers, body)
@@ -85,7 +89,7 @@ class MTLSProxy:
             except Exception:
                 pass
 
-    async def _read_http_request(self, reader: asyncio.StreamReader) -> Optional[bytes]:
+    async def _read_http_request(self, reader: asyncio.StreamReader) -> bytes | None:
         """Read the complete HTTP request."""
         try:
             # Read request line and headers
@@ -99,13 +103,13 @@ class MTLSProxy:
                     break
 
             # Parse headers to get Content-Length
-            request_str = request_data.decode('utf-8', errors='ignore')
-            lines = request_str.split('\r\n')
+            request_str = request_data.decode("utf-8", errors="ignore")
+            lines = request_str.split("\r\n")
             content_length = 0
 
             for line in lines:
-                if line.lower().startswith('content-length:'):
-                    content_length = int(line.split(':', 1)[1].strip())
+                if line.lower().startswith("content-length:"):
+                    content_length = int(line.split(":", 1)[1].strip())
                     break
 
             # Read body if present
@@ -121,48 +125,54 @@ class MTLSProxy:
 
     def _parse_http_request(self, request_data: bytes) -> tuple:
         """Parse HTTP request into components."""
-        request_str = request_data.decode('utf-8', errors='ignore')
-        lines = request_str.split('\r\n')
+        request_str = request_data.decode("utf-8", errors="ignore")
+        lines = request_str.split("\r\n")
 
         # Parse request line
         request_line = lines[0]
-        parts = request_line.split(' ')
+        parts = request_line.split(" ")
         method = parts[0]
-        path = parts[1] if len(parts) > 1 else '/'
+        path = parts[1] if len(parts) > 1 else "/"
 
         # Parse headers
         headers = {}
         body_start = 0
         for i, line in enumerate(lines[1:], 1):
-            if line == '':  # Empty line marks end of headers
+            if line == "":  # Empty line marks end of headers
                 body_start = i + 1
                 break
-            if ':' in line:
-                key, value = line.split(':', 1)
+            if ":" in line:
+                key, value = line.split(":", 1)
                 headers[key.strip()] = value.strip()
 
         # Extract body
-        body = '\r\n'.join(lines[body_start:]).encode('utf-8') if body_start < len(lines) else b''
+        body = "\r\n".join(lines[body_start:]).encode("utf-8") if body_start < len(lines) else b""
 
         return method, path, headers, body
 
-    async def _forward_request(self, writer: asyncio.StreamWriter, method: str, path: str, headers: Dict[str, str], body: bytes):
+    async def _forward_request(
+        self, writer: asyncio.StreamWriter, method: str, path: str, headers: dict[str, str], body: bytes
+    ):
         """Forward the request to downstream server."""
         try:
             url = f"{self.downstream_url}{path}"
 
             # Remove hop-by-hop headers
-            hop_headers = {'connection', 'upgrade', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailers', 'transfer-encoding'}
+            hop_headers = {
+                "connection",
+                "upgrade",
+                "proxy-authenticate",
+                "proxy-authorization",
+                "te",
+                "trailers",
+                "transfer-encoding",
+            }
             filtered_headers = {k: v for k, v in headers.items() if k.lower() not in hop_headers}
 
             # Make request to downstream server
             async with httpx.AsyncClient(timeout=30.0) as client:
                 response = await client.request(
-                    method=method,
-                    url=url,
-                    headers=filtered_headers,
-                    content=body,
-                    follow_redirects=False
+                    method=method, url=url, headers=filtered_headers, content=body, follow_redirects=False
                 )
 
                 # Forward response back to client
@@ -181,7 +191,7 @@ class MTLSProxy:
 
             # Write headers
             for name, value in response.headers.items():
-                if name.lower() not in {'connection', 'transfer-encoding'}:
+                if name.lower() not in {"connection", "transfer-encoding"}:
                     writer.write(f"{name}: {value}\r\n".encode())
 
             # Add connection close header
@@ -220,12 +230,7 @@ class MTLSProxy:
         ssl_context = self.tls_config.create_ssl_context(require_client_cert=True)
 
         # Start server
-        server = await asyncio.start_server(
-            self.handle_client,
-            '0.0.0.0',
-            self.port,
-            ssl=ssl_context
-        )
+        server = await asyncio.start_server(self.handle_client, "0.0.0.0", self.port, ssl=ssl_context)
 
         addr = server.sockets[0].getsockname()
         logger.info(f"🚀 mTLS Proxy running on https://{addr[0]}:{addr[1]}")
@@ -236,24 +241,20 @@ class MTLSProxy:
         async with server:
             await server.serve_forever()
 
+
 async def main():
     """Main entry point."""
     # Configure logging
-    logging.basicConfig(
-        level=logging.INFO,
-        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-    )
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 
     # Create and start proxy
-    proxy = MTLSProxy(
-        downstream_url="http://localhost:8000",
-        port=8443
-    )
+    proxy = MTLSProxy(downstream_url="http://localhost:8000", port=8443)
 
     try:
         await proxy.start()
     except KeyboardInterrupt:
         logger.info("🛑 Proxy server stopped")
+
 
 if __name__ == "__main__":
     asyncio.run(main())

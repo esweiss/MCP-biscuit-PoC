@@ -43,14 +43,15 @@ graph TD
 **Code Location:** `utilities/biscuit_generator.py:create_custom_token()`
 
 ```python
-def create_custom_token(self, facts: List[str], rules: Optional[List[str]] = None, 
-                      checks: Optional[List[str]] = None) -> str:
+def create_custom_token(
+    self, facts: List[str], rules: Optional[List[str]] = None, checks: Optional[List[str]] = None
+) -> str:
     builder = biscuit.BiscuitBuilder()
-    
+
     # Add facts (e.g., patient_name("Erin oRTEga"))
     for fact_str in facts:
         builder.add_fact(biscuit.Fact(fact_str))
-    
+
     # Sign and encode
     token = builder.build(self.private_key)
     return token.to_base64()
@@ -68,9 +69,9 @@ Client Request → MCP Server → Database Query Tool
 
 ```python
 def authenticate_token(biscuit_token: str):
-    public_key = os.getenv('BISCUIT_PUBLIC_KEY')
+    public_key = os.getenv("BISCUIT_PUBLIC_KEY")
     biscuit_parser = BiscuitParser(public_key)
-    
+
     # Cryptographic verification + fact extraction
     facts = biscuit_parser.verify_and_extract_facts(biscuit_token)
     return facts
@@ -85,16 +86,19 @@ def authenticate_token(biscuit_token: str):
 **Location:** `server/tools/query.py:execute_query()`
 
 ```python
-async def execute_query(query: str, conn_id: str, params=None, facts=None, ctx=Context):
+async def execute_query(query: str, conn_id: str, params=None, facts=None, ctx: Context | None = None):
     db = mcp.state["db"]
-    
+
     async with db.get_connection(conn_id) as conn:
-        # Enforce read-only mode
-        await conn.execute("SET TRANSACTION READ ONLY")
-        
-        # Execute with token context
-        records = await conn.fetch(query, *(params or []))
-        return [dict(record) for record in records]
+        async with conn.transaction(readonly=True):
+            # Transaction-local RLS setting (never leaks across pooled connections)
+            if patient_name:
+                await conn.execute("SELECT set_config('app.patient_name', $1, true)", patient_name)
+            else:
+                await conn.execute("SELECT set_config('app.patient_name', '', true)")
+
+            records = await conn.fetch(query, *(params or []))
+            return [dict(record) for record in records]
 ```
 
 ### 4. Authorization Logic
@@ -158,19 +162,18 @@ PostgreSQL's RLS provides fine-grained access control at the row level:
 -- Enable RLS on the health_records table
 ALTER TABLE health_records ENABLE ROW LEVEL SECURITY;
 
--- Create policy for patients user
-CREATE POLICY patient_data_access ON health_records
-    FOR SELECT 
+-- Create policy for patients user (see database/patient_data_policy.sql)
+CREATE POLICY patient_data_policy ON public.health_records
+    AS PERMISSIVE
+    FOR ALL
     TO patients
-    USING (
-        "Patient Name" = current_setting('row_security.patient_name', true)
-    );
+    USING ((("Patient Name")::text = current_setting('app.patient_name'::text, true)));
 ```
 
 **How it works:**
-1. **Session Context**: Biscuit token facts are applied as session parameters
-2. **Policy Evaluation**: RLS policy checks `current_setting('row_security.patient_name')`
-3. **Row Filtering**: Only rows matching the session context are returned
+1. **Transaction Context**: Biscuit token facts are applied via transaction-local `set_config('app.patient_name', $1, true)` so pooled connections never leak RLS state across requests
+2. **Policy Evaluation**: RLS policy checks `current_setting('app.patient_name', true)`
+3. **Row Filtering**: Only rows matching the transaction context are returned
 
 #### Token-to-Database Context Flow
 
@@ -185,11 +188,11 @@ sequenceDiagram
     MCP->>Auth: verify_and_extract_facts()
     Auth->>Auth: Cryptographic verification
     Auth->>MCP: Return: patient_name("Erin oRTEga")
-    MCP->>DB: SET row_security.patient_name = 'Erin oRTEga'
+    MCP->>DB: BEGIN READ ONLY; SELECT set_config('app.patient_name', $1, true)
     MCP->>DB: SELECT * FROM health_records WHERE ...
     DB->>DB: Apply RLS policy filter
     DB->>MCP: Filtered results
-    MCP->>Client: Query response
+    MCP->>Client: Query response + attenuated token
 ```
 
 #### Security Parameter Setting
@@ -197,26 +200,18 @@ sequenceDiagram
 **Code Location:** `server/tools/query.py:execute_query()`
 
 ```python
-async def execute_query(query: str, conn_id: str, params=None, facts=None, ctx=Context):
+async def execute_query(query: str, conn_id: str, params=None, facts=None, ctx: Context | None = None):
     db = mcp.state["db"]
-    
+
     async with db.get_connection(conn_id) as conn:
-        # Apply biscuit token facts as session parameters
-        if facts and 'facts' in facts:
-            for fact_type, values in facts['facts'].items():
-                if fact_type == 'patients' and values:
-                    # Extract patient name from biscuit token
-                    patient_name = values[0][0]  # First patient from facts
-                    await conn.execute(
-                        f"SET row_security.patient_name = '{patient_name}'"
-                    )
-        
-        # Enforce read-only mode
-        await conn.execute("SET TRANSACTION READ ONLY")
-        
-        # Execute query with RLS enforcement
-        records = await conn.fetch(query, *(params or []))
-        return [dict(record) for record in records]
+        async with conn.transaction(readonly=True):
+            if patient_name:
+                await conn.execute("SELECT set_config('app.patient_name', $1, true)", patient_name)
+            else:
+                await conn.execute("SELECT set_config('app.patient_name', '', true)")
+
+            records = await conn.fetch(query, *(params or []))
+            return [dict(record) for record in records]
 ```
 
 ### 6.1 Error Scenarios and Security Boundaries
@@ -233,26 +228,24 @@ Result: ✅ All matching records returned (RLS bypassed)
 ```
 Token: patient_name("Erin oRTEga")
 User: patients (restricted)
-Database: SET row_security.patient_name = 'Erin oRTEga'
+Database: SELECT set_config('app.patient_name', 'Erin oRTEga', true)
 Query: SELECT * FROM health_records
 Result: ✅ Only Erin's records returned (RLS enforced)
 ```
 
 #### Invalid Token
 ```
-Tampered Token → Signature verification fails → ❌ Authentication error
-No database interaction occurs
+Tampered Token → Signature verification fails → app.patient_name cleared → 0 rows returned by RLS
 ```
 
 #### Insufficient Database Privileges
 ```
-Valid Token + Restricted DB User → Configuration parameter error → ❌ Authorization fails
-Error: "unrecognized configuration parameter 'patient_name'"
+Valid Token + Restricted DB User → Write query attempted → ❌ Blocked by READ ONLY transaction
 ```
 
 **This demonstrates defense in depth:**
 - **Layer 1**: Cryptographic token verification
-- **Layer 2**: Database user privilege validation  
+- **Layer 2**: Database user privilege validation & read-only transactions
 - **Layer 3**: Row-level security policy enforcement
 
 ### 6.2 Database Security Policies
@@ -262,12 +255,12 @@ The Row-Level Security policy acts as a final filter:
 
 ```sql
 -- Policy definition
-USING ("Patient Name" = current_setting('row_security.patient_name', true))
+USING ((("Patient Name")::text = current_setting('app.patient_name'::text, true)))
 ```
 
 **Behavior:**
-- If `row_security.patient_name` is set: Only matching rows returned
-- If parameter not set: Policy fails, no rows returned
+- If `app.patient_name` is set: Only matching rows returned
+- If parameter is unset or empty: Policy evaluates false, 0 rows returned
 - If user bypasses RLS (like `postgres`): All rows returned regardless
 
 ### 7. Implementation Details
@@ -279,11 +272,9 @@ USING ("Patient Name" = current_setting('row_security.patient_name', true))
 class BiscuitParser:
     def verify_and_extract_facts(self, token_b64: str) -> Dict[str, Any]:
         verified_token = biscuit.Biscuit.from_base64(token_b64, self.public_key)
-        # Extract facts using Datalog queries
-        authorizer = biscuit.Authorizer(f"time({current_timestamp});")
-        authorizer.add_token(verified_token)
-        facts = authorizer.query('$pred($args)')
-        return facts
+        authorizer = biscuit.AuthorizerBuilder(f"time({current_timestamp});").build(verified_token)
+        # Extract facts using Datalog rules
+        ...
 ```
 
 **MCP Tool Integration** (`server/tools/query.py`):
@@ -335,23 +326,14 @@ async def pg_query(biscuit_token: str, query: str, conn_id: str, params=None):
 ```python
 # Generate time-limited token
 expiry = datetime.now() + timedelta(hours=1)
-facts = [
-    'patient_name("Erin oRTEga")', 
-    f'expiry({int(expiry.timestamp())})'
-]
-checks = ['check if time($time), expiry($exp), $time <= $exp']
+facts = ['patient_name("Erin oRTEga")', f"expiry({int(expiry.timestamp())})"]
+checks = ["check if time($time), expiry($exp), $time <= $exp"]
 ```
 
 #### Adding Role-Based Access
 ```python
-facts = [
-    'user("alice")',
-    'role("nurse")',
-    'department("cardiology")'
-]
-rules = [
-    'allow($u, $r, "read") <- user($u), role("nurse"), resource($r)'
-]
+facts = ['user("alice")', 'role("nurse")', 'department("cardiology")']
+rules = ['allow($u, $r, "read") <- user($u), role("nurse"), resource($r)']
 ```
 
 #### Resource-Scoped Access
@@ -424,7 +406,7 @@ async def pg_query(biscuit_token: str, query: str, conn_id: str, params=None):
 
         return {
             "data": query_results,
-            "token": attenuation_result["attenuated_token"]  # Return tainted token
+            "token": attenuation_result["attenuated_token"],  # Return tainted token
         }
 ```
 
@@ -445,7 +427,7 @@ def authenticate_token(biscuit_token: str) -> Dict[str, Any]:
     if taint_check.get("is_tainted"):
         return {
             "authenticated": False,
-            "error": "Token has been tainted with sensitive data. Cannot access internet-accessible tools."
+            "error": "Token has been tainted with sensitive data. Cannot access internet-accessible tools.",
         }
 
     # Continue with normal verification...
@@ -460,16 +442,15 @@ Due to limitations in biscuit-python 0.4.0 (queries don't work across multiple b
 ```python
 def check_fact_with_authorization(self, token_b64: str, fact_check: str):
     verified_token = biscuit.Biscuit.from_base64(token_b64, self.public_key)
+    fact_pattern = re.compile(rf"^\s*{re.escape(fact_check)}\s*\(", re.MULTILINE)
 
-    # Inspect all blocks for the fact
+    # Inspect all blocks for a top-level predicate statement (fails closed on errors)
     for i in range(verified_token.block_count()):
         block_source = verified_token.block_source(i)
+        if fact_pattern.search(block_source):
+            return {"status": "check_complete", "fact_found": True, "found_in_block": i}
 
-        # Check if fact appears in block source
-        if f"{fact_check}(" in block_source:
-            return {"fact_found": True, "found_in_block": i}
-
-    return {"fact_found": False}
+    return {"status": "check_complete", "fact_found": False, "found_in_block": None}
 ```
 
 ### Security Flow Diagram
@@ -534,8 +515,8 @@ sequenceDiagram
 #### Potential Enhancements
 ```python
 # Granular taint levels
-sensitive_data("level:PHI")    # Protected Health Information
-sensitive_data("level:PII")    # Personally Identifiable Information
+sensitive_data("level:PHI")  # Protected Health Information
+sensitive_data("level:PII")  # Personally Identifiable Information
 
 # Time-limited taint
 sensitive_data(1), taint_expires(timestamp + 3600)

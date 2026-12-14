@@ -8,7 +8,7 @@ import logging
 import sys
 import traceback
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any
 
 # Allow running directly as `python server/custom_mtls_server.py`
 sys.path.append(str(Path(__file__).parent.parent))
@@ -63,7 +63,7 @@ class MTLSHTTPServer(BaseMTLSHTTPServer):
         except Exception as e:
             logger.error(f"❌ Failed to setup MCP server: {e}")
 
-    def validate_biscuit_token(self, token: str, client_identity: str) -> Dict[str, Any]:
+    def validate_biscuit_token(self, token: str, client_identity: str) -> dict[str, Any]:
         """Validate Biscuit token with mTLS attestation."""
         if not self.biscuit_parser:
             return {"valid": False, "error": "Biscuit validation not initialized"}
@@ -113,7 +113,7 @@ class MTLSHTTPServer(BaseMTLSHTTPServer):
         writer: asyncio.StreamWriter,
         method: str,
         path: str,
-        headers: Dict[str, str],
+        headers: dict[str, str],
         body: bytes,
         client_identity: str,
     ) -> None:
@@ -139,7 +139,7 @@ class MTLSHTTPServer(BaseMTLSHTTPServer):
             logger.info(f"✅ Biscuit token valid for user: {biscuit_validation.get('primary_user')}")
 
         if path == "/":
-            response_data: Dict[str, Any] = {
+            response_data: dict[str, Any] = {
                 "message": "mTLS authentication successful",
                 "client_identity": client_identity,
                 "server": "Custom mTLS HTTP Server",
@@ -184,9 +184,7 @@ class MTLSHTTPServer(BaseMTLSHTTPServer):
             )
 
         else:
-            await self.send_error_response(
-                writer, 404, "Not Found", {"error": "Endpoint not found", "path": path}
-            )
+            await self.send_error_response(writer, 404, "Not Found", {"error": "Endpoint not found", "path": path})
 
 
 async def main() -> None:

@@ -169,7 +169,7 @@ grep -c 'TOKEN:0:50' demo_magic_security.sh
 
 **Test**: Method exists in BiscuitParser
 ```python
-hasattr(BiscuitParser, 'format_token_facts')
+hasattr(BiscuitParser, "format_token_facts")
 ```
 **Result**: True
 
@@ -183,13 +183,13 @@ parser.format_token_facts(token)
 
 **Test**: Attenuation method exists
 ```python
-hasattr(BiscuitParser, 'attenuate_with_sensitive_data')
+hasattr(BiscuitParser, "attenuate_with_sensitive_data")
 ```
 **Result**: True
 
 **Test**: Taint checking method exists
 ```python
-hasattr(BiscuitParser, 'check_sensitive_data')
+hasattr(BiscuitParser, "check_sensitive_data")
 ```
 **Result**: True
 

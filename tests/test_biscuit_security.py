@@ -82,7 +82,7 @@ def test_taint_attenuation_and_predicate_boundary_matching(keypair):
     assert taint_res["found_in_block"] == 1
 
     # Similar predicate names or strings must not trigger false positives
-    tricky = gen.create_custom_token(['not_sensitive_data(1)', 'note("sensitive_data(1)")'])
+    tricky = gen.create_custom_token(["not_sensitive_data(1)", 'note("sensitive_data(1)")'])
     tricky_res = parser.check_sensitive_data(tricky)
     assert tricky_res["status"] == "check_complete"
     assert tricky_res["is_tainted"] is False
@@ -130,9 +130,7 @@ def test_claude_cli_response_parsing():
     assert claude_cli.clean_sql_query("SELECT 1") == "SELECT 1;"
 
     # New pg_query dict format with attenuated token
-    item_dict = SimpleNamespace(
-        text=json.dumps({"data": [{"Patient Name": "Erin oRTEga"}], "token": "tainted_tok"})
-    )
+    item_dict = SimpleNamespace(text=json.dumps({"data": [{"Patient Name": "Erin oRTEga"}], "token": "tainted_tok"}))
     rows, tok = claude_cli.parse_pg_query_response([item_dict])
     assert rows == [{"Patient Name": "Erin oRTEga"}]
     assert tok == "tainted_tok"

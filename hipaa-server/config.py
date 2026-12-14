@@ -8,13 +8,11 @@ Provides configuration and initialization for the HIPAA regulations monitoring s
 import logging
 import os
 from pathlib import Path
+
 from mcp.server.fastmcp import FastMCP
 
 # Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 
 logger = logging.getLogger(__name__)
 

@@ -65,9 +65,9 @@ echo "Claude API key: ${ANTHROPIC_API_KEY:0:20}..."
 ### Step 1: Interactive Text-to-SQL Demo
 
 ```bash
-# Run interactive text-to-SQL demo with enhanced security
+# Run interactive text-to-SQL demo with enhanced security (local helper scripts live in local/)
 BISCUIT_PRIVATE_KEY=$BISCUIT_PRIVATE_KEY BISCUIT_PUBLIC_KEY=$BISCUIT_PUBLIC_KEY \
-uv run python demo_enhanced_security.py --user alice --interactive
+uv run python local/demo_enhanced_security.py --user alice --interactive
 ```
 
 **Interactive Commands to Try:**
@@ -92,7 +92,7 @@ uv run python demo_enhanced_security.py --user alice --interactive
 ```bash
 # Test single query with text-to-SQL conversion
 BISCUIT_PRIVATE_KEY=$BISCUIT_PRIVATE_KEY BISCUIT_PUBLIC_KEY=$BISCUIT_PUBLIC_KEY \
-uv run python demo_enhanced_security.py --user alice --query "show me all patients with diabetes"
+uv run python local/demo_enhanced_security.py --user alice --query "show me all patients with diabetes"
 ```
 
 **Expected Result**: 
@@ -105,7 +105,7 @@ uv run python demo_enhanced_security.py --user alice --query "show me all patien
 ```bash
 # Run basic enhanced security demo without text-to-SQL
 BISCUIT_PRIVATE_KEY=$BISCUIT_PRIVATE_KEY BISCUIT_PUBLIC_KEY=$BISCUIT_PUBLIC_KEY \
-uv run python demo_enhanced_security.py --user alice --endpoint /
+uv run python local/demo_enhanced_security.py --user alice --endpoint /
 ```
 
 **Expected Result**: ✅ Enhanced token validation passes and establishes secure connection to server.
@@ -119,7 +119,7 @@ This test verifies that tokens with incorrect client identity are rejected.
 ```bash
 # Test wrong client identity rejection
 BISCUIT_PRIVATE_KEY=$BISCUIT_PRIVATE_KEY BISCUIT_PUBLIC_KEY=$BISCUIT_PUBLIC_KEY \
-uv run python test_wrong_client_identity.py
+uv run python local/test_wrong_client_identity.py
 ```
 
 **Expected Results**: 
@@ -173,7 +173,7 @@ This test verifies that tokens intended for other servers are rejected.
 ```bash
 # Test wrong server audience rejection
 BISCUIT_PRIVATE_KEY=$BISCUIT_PRIVATE_KEY BISCUIT_PUBLIC_KEY=$BISCUIT_PUBLIC_KEY \
-uv run python test_wrong_audience.py
+uv run python local/test_wrong_audience.py
 ```
 
 **Expected Results**:
@@ -222,7 +222,7 @@ This test demonstrates the separation between transport security and business lo
 ```bash
 # Test user identity handling
 BISCUIT_PRIVATE_KEY=$BISCUIT_PRIVATE_KEY BISCUIT_PUBLIC_KEY=$BISCUIT_PUBLIC_KEY \
-uv run python test_wrong_user_identity.py
+uv run python local/test_wrong_user_identity.py
 ```
 
 **Expected Results**:
@@ -341,14 +341,16 @@ if not result.get('mtls_validation'):
 "
 ```
 
-## Comprehensive Test Run
+## Automated Test Suite
 
-To run all tests automatically:
+To run the automated `pytest` security suite:
 
 ```bash
-# Run the complete test suite
-BISCUIT_PRIVATE_KEY=$BISCUIT_PRIVATE_KEY BISCUIT_PUBLIC_KEY=$BISCUIT_PUBLIC_KEY \
-uv run python run_all_security_tests.py
+# Unit tests (Biscuit security, taint checks, Datalog injection, HIPAA auth, TLS config)
+uv run python run_all_security_tests.py -v
+
+# Unit + live PostgreSQL RLS isolation tests (requires PostgreSQL & .env)
+uv run python run_all_security_tests.py --integration -v
 ```
 
 ## Troubleshooting

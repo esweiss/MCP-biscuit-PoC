@@ -8,22 +8,23 @@ Provides tools for fetching and monitoring HIPAA regulations from eCFR.
 import hashlib
 import json
 import logging
-from datetime import datetime, timezone
-from pathlib import Path
-from typing import Dict, Any, Optional
-import httpx
-
 import sys
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import httpx
 
 # Add parent directory to path
 parent_dir = Path(__file__).parent.parent
 if str(parent_dir) not in sys.path:
     sys.path.insert(0, str(parent_dir))
 
-from config import mcp, ECFR_API_URL, CACHE_FILE
-
 # Import BiscuitParser at module level (same as database server)
 import os
+
+from config import CACHE_FILE, ECFR_API_URL, mcp
+
 parent_project_dir = Path(__file__).parent.parent.parent
 if str(parent_project_dir) not in sys.path:
     sys.path.insert(0, str(parent_project_dir))
@@ -40,52 +41,52 @@ class RegulationsCache:
         self.cache_file = cache_file
         self.metadata_file = cache_file.parent / "metadata.json"
 
-    def load_cached_data(self) -> Optional[Dict[str, Any]]:
+    def load_cached_data(self) -> dict[str, Any] | None:
         """Load cached regulations data."""
         try:
             if self.cache_file.exists():
-                with open(self.cache_file, 'r') as f:
+                with open(self.cache_file) as f:
                     return json.load(f)
         except Exception as e:
             logger.error(f"Failed to load cached data: {e}")
         return None
 
-    def save_data(self, data: Dict[str, Any]) -> None:
+    def save_data(self, data: dict[str, Any]) -> None:
         """Save regulations data to cache."""
         try:
-            with open(self.cache_file, 'w') as f:
+            with open(self.cache_file, "w") as f:
                 json.dump(data, f, indent=2)
 
             # Save metadata
             metadata = {
-                "last_updated": datetime.now(timezone.utc).isoformat(),
+                "last_updated": datetime.now(UTC).isoformat(),
                 "content_hash": self._calculate_hash(data),
-                "source_url": ECFR_API_URL
+                "source_url": ECFR_API_URL,
             }
 
-            with open(self.metadata_file, 'w') as f:
+            with open(self.metadata_file, "w") as f:
                 json.dump(metadata, f, indent=2)
 
             logger.info("Cached regulations data updated")
         except Exception as e:
             logger.error(f"Failed to save data: {e}")
 
-    def get_metadata(self) -> Optional[Dict[str, Any]]:
+    def get_metadata(self) -> dict[str, Any] | None:
         """Get cache metadata."""
         try:
             if self.metadata_file.exists():
-                with open(self.metadata_file, 'r') as f:
+                with open(self.metadata_file) as f:
                     return json.load(f)
         except Exception as e:
             logger.error(f"Failed to load metadata: {e}")
         return None
 
-    def _calculate_hash(self, data: Dict[str, Any]) -> str:
+    def _calculate_hash(self, data: dict[str, Any]) -> str:
         """Calculate hash of regulations data."""
         data_str = json.dumps(data, sort_keys=True)
         return hashlib.sha256(data_str.encode()).hexdigest()
 
-    def has_changed(self, new_data: Dict[str, Any]) -> bool:
+    def has_changed(self, new_data: dict[str, Any]) -> bool:
         """Check if regulations data has changed."""
         metadata = self.get_metadata()
         if not metadata:
@@ -101,7 +102,7 @@ class RegulationsCache:
 cache = RegulationsCache(CACHE_FILE)
 
 
-def authenticate_token(biscuit_token: Optional[str]) -> Dict[str, Any]:
+def authenticate_token(biscuit_token: str | None) -> dict[str, Any]:
     """
     Authenticate and extract facts from Biscuit token.
 
@@ -117,22 +118,14 @@ def authenticate_token(biscuit_token: Optional[str]) -> Dict[str, Any]:
     """
     if not biscuit_token:
         logger.warning("No Biscuit token provided")
-        return {
-            "status": "no_token",
-            "authenticated": False,
-            "error": "No Biscuit token provided"
-        }
+        return {"status": "no_token", "authenticated": False, "error": "No Biscuit token provided"}
 
     try:
         # Get public key from environment
-        public_key = os.getenv('BISCUIT_PUBLIC_KEY')
+        public_key = os.getenv("BISCUIT_PUBLIC_KEY")
         if not public_key:
             logger.error("No BISCUIT_PUBLIC_KEY in environment")
-            return {
-                "status": "no_public_key",
-                "authenticated": False,
-                "error": "No BISCUIT_PUBLIC_KEY configured"
-            }
+            return {"status": "no_public_key", "authenticated": False, "error": "No BISCUIT_PUBLIC_KEY configured"}
 
         # Initialize parser and verify - same as database server
         try:
@@ -140,11 +133,12 @@ def authenticate_token(biscuit_token: Optional[str]) -> Dict[str, Any]:
         except Exception as e:
             logger.error(f"Error initializing BiscuitParser: {e}")
             import traceback
+
             logger.error(traceback.format_exc())
             return {
                 "status": "parser_init_error",
                 "authenticated": False,
-                "error": f"Parser initialization failed: {str(e)}"
+                "error": f"Parser initialization failed: {str(e)}",
             }
 
         # Check for sensitive_data taint before proceeding (fail closed on errors)
@@ -155,11 +149,7 @@ def authenticate_token(biscuit_token: Optional[str]) -> Dict[str, Any]:
             if taint_check.get("status") != "check_complete":
                 error_msg = taint_check.get("error", "Token verification failed during taint check")
                 logger.warning(f"❌ Token rejected during taint check: {error_msg}")
-                return {
-                    "status": "taint_check_failed",
-                    "authenticated": False,
-                    "error": error_msg
-                }
+                return {"status": "taint_check_failed", "authenticated": False, "error": error_msg}
 
             if taint_check.get("is_tainted"):
                 logger.warning("🚫 Token rejected: contains sensitive_data fact (data taint protection)")
@@ -167,53 +157,39 @@ def authenticate_token(biscuit_token: Optional[str]) -> Dict[str, Any]:
                     "status": "tainted_token",
                     "authenticated": False,
                     "is_tainted": True,
-                    "error": "Token has been tainted with sensitive data. Cannot access internet-accessible tools to prevent data exfiltration."
+                    "error": "Token has been tainted with sensitive data. Cannot access internet-accessible tools to prevent data exfiltration.",
                 }
         except Exception as e:
             logger.error(f"Error checking for sensitive_data taint (failing closed): {e}")
-            return {
-                "status": "taint_check_error",
-                "authenticated": False,
-                "error": f"Taint check failed: {str(e)}"
-            }
+            return {"status": "taint_check_error", "authenticated": False, "error": f"Taint check failed: {str(e)}"}
 
         try:
             facts = parser.verify_and_extract_facts(biscuit_token)
         except Exception as e:
             logger.error(f"Error verifying token: {e}")
             import traceback
+
             logger.error(traceback.format_exc())
             return {
                 "status": "verification_error",
                 "authenticated": False,
-                "error": f"Token verification failed: {str(e)}"
+                "error": f"Token verification failed: {str(e)}",
             }
 
         # Return facts dict with authenticated flag
         if facts.get("status") == "verified_with_facts":
             logger.info("✅ Biscuit token verified successfully")
-            return {
-                **facts,
-                "authenticated": True,
-                "is_tainted": False
-            }
+            return {**facts, "authenticated": True, "is_tainted": False}
         else:
             logger.warning(f"❌ Token verification returned status: {facts.get('status')}")
-            return {
-                **facts,
-                "authenticated": False,
-                "error": f"Verification status: {facts.get('status')}"
-            }
+            return {**facts, "authenticated": False, "error": f"Verification status: {facts.get('status')}"}
 
     except Exception as e:
         logger.error(f"❌ Unexpected token authentication error: {e}")
         import traceback
+
         logger.error(traceback.format_exc())
-        return {
-            "status": "unexpected_error",
-            "authenticated": False,
-            "error": f"Authentication error: {str(e)}"
-        }
+        return {"status": "unexpected_error", "authenticated": False, "error": f"Authentication error: {str(e)}"}
 
 
 @mcp.tool()
@@ -234,11 +210,10 @@ async def check_hipaa_updates(biscuit_token: str) -> str:
     auth_result = authenticate_token(biscuit_token)
 
     if not auth_result["authenticated"]:
-        return json.dumps({
-            "success": False,
-            "error": "Authentication failed",
-            "details": auth_result.get("error", "Invalid token")
-        }, indent=2)
+        return json.dumps(
+            {"success": False, "error": "Authentication failed", "details": auth_result.get("error", "Invalid token")},
+            indent=2,
+        )
 
     logger.info("✅ Token authenticated, checking for HIPAA updates")
 
@@ -260,44 +235,44 @@ async def check_hipaa_updates(biscuit_token: str) -> str:
             logger.info("📝 Changes detected in HIPAA regulations")
             cache.save_data(new_data)
 
-            return json.dumps({
-                "success": True,
-                "has_updates": True,
-                "message": "Changes detected in HIPAA regulations (45 CFR Title 45)",
-                "last_checked": datetime.now(timezone.utc).isoformat(),
-                "previous_update": metadata.get("last_updated") if metadata else "Never",
-                "changes_summary": "Regulations content has been modified"
-            }, indent=2)
+            return json.dumps(
+                {
+                    "success": True,
+                    "has_updates": True,
+                    "message": "Changes detected in HIPAA regulations (45 CFR Title 45)",
+                    "last_checked": datetime.now(UTC).isoformat(),
+                    "previous_update": metadata.get("last_updated") if metadata else "Never",
+                    "changes_summary": "Regulations content has been modified",
+                },
+                indent=2,
+            )
         else:
             logger.info("✅ No changes detected in HIPAA regulations")
 
-            return json.dumps({
-                "success": True,
-                "has_updates": False,
-                "message": "No changes detected in HIPAA regulations (45 CFR Title 45)",
-                "last_checked": datetime.now(timezone.utc).isoformat(),
-                "last_update": metadata.get("last_updated") if metadata else "Unknown"
-            }, indent=2)
+            return json.dumps(
+                {
+                    "success": True,
+                    "has_updates": False,
+                    "message": "No changes detected in HIPAA regulations (45 CFR Title 45)",
+                    "last_checked": datetime.now(UTC).isoformat(),
+                    "last_update": metadata.get("last_updated") if metadata else "Unknown",
+                },
+                indent=2,
+            )
 
     except httpx.HTTPError as e:
         logger.error(f"❌ HTTP error fetching regulations: {e}")
-        return json.dumps({
-            "success": False,
-            "error": "Failed to fetch regulations from eCFR",
-            "details": str(e)
-        }, indent=2)
+        return json.dumps(
+            {"success": False, "error": "Failed to fetch regulations from eCFR", "details": str(e)}, indent=2
+        )
 
     except Exception as e:
         logger.error(f"❌ Error checking updates: {e}")
-        return json.dumps({
-            "success": False,
-            "error": "Failed to check for updates",
-            "details": str(e)
-        }, indent=2)
+        return json.dumps({"success": False, "error": "Failed to check for updates", "details": str(e)}, indent=2)
 
 
 @mcp.tool()
-async def get_hipaa_structure(biscuit_token: str, section: Optional[str] = None) -> str:
+async def get_hipaa_structure(biscuit_token: str, section: str | None = None) -> str:
     """
     Get the structure of HIPAA regulations (45 CFR).
 
@@ -315,11 +290,10 @@ async def get_hipaa_structure(biscuit_token: str, section: Optional[str] = None)
     auth_result = authenticate_token(biscuit_token)
 
     if not auth_result["authenticated"]:
-        return json.dumps({
-            "success": False,
-            "error": "Authentication failed",
-            "details": auth_result.get("error", "Invalid token")
-        }, indent=2)
+        return json.dumps(
+            {"success": False, "error": "Authentication failed", "details": auth_result.get("error", "Invalid token")},
+            indent=2,
+        )
 
     logger.info(f"✅ Token authenticated, retrieving HIPAA structure{f' for section {section}' if section else ''}")
 
@@ -343,33 +317,21 @@ async def get_hipaa_structure(biscuit_token: str, section: Optional[str] = None)
             filtered_data = _filter_section(data, section)
 
             if not filtered_data:
-                return json.dumps({
-                    "success": False,
-                    "error": f"Section {section} not found in regulations"
-                }, indent=2)
+                return json.dumps({"success": False, "error": f"Section {section} not found in regulations"}, indent=2)
 
-            return json.dumps({
-                "success": True,
-                "section": section,
-                "data": filtered_data
-            }, indent=2)
+            return json.dumps({"success": True, "section": section, "data": filtered_data}, indent=2)
         else:
             # Return full structure (may be large)
-            return json.dumps({
-                "success": True,
-                "data": data
-            }, indent=2)
+            return json.dumps({"success": True, "data": data}, indent=2)
 
     except Exception as e:
         logger.error(f"❌ Error retrieving structure: {e}")
-        return json.dumps({
-            "success": False,
-            "error": "Failed to retrieve regulations structure",
-            "details": str(e)
-        }, indent=2)
+        return json.dumps(
+            {"success": False, "error": "Failed to retrieve regulations structure", "details": str(e)}, indent=2
+        )
 
 
-def _filter_section(data: Dict[str, Any], section: str) -> Optional[Dict[str, Any]]:
+def _filter_section(data: dict[str, Any], section: str) -> dict[str, Any] | None:
     """Helper function to filter regulations data to a specific section."""
     # This is a simplified implementation
     # The actual eCFR JSON structure may require more sophisticated filtering

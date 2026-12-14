@@ -1,19 +1,19 @@
 # server/tls_config.py
-import ssl
 import logging
-from typing import Optional, List
+import ssl
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+
 class TLSConfig:
     """TLS configuration for MCP server with mutual authentication."""
-    
+
     def __init__(self, cert_dir: str = "certs"):
         self.cert_dir = Path(cert_dir)
         self.authorized_clients = self._load_authorized_clients()
-    
-    def _load_authorized_clients(self) -> List[str]:
+
+    def _load_authorized_clients(self) -> list[str]:
         """Load list of authorized client common names."""
         # For demo purposes, we'll hardcode authorized clients
         # In production, this would come from a configuration file or database
@@ -22,7 +22,7 @@ class TLSConfig:
             "authorized-client",
             "hipaa-server",
         ]
-    
+
     def create_ssl_context(
         self,
         require_client_cert: bool = True,
@@ -55,37 +55,37 @@ class TLSConfig:
                 context.verify_mode = ssl.CERT_REQUIRED
             else:
                 context.verify_mode = ssl.CERT_OPTIONAL
-            
+
             # Set up client certificate verification callback
             context.check_hostname = False  # We'll verify manually
-            
+
             # NOTE: Python's ssl module doesn't support custom verification callbacks
             # like OpenSSL's set_verify. We'll need to implement client certificate
             # validation at the application level instead.
-            
+
             logger.info(f"TLS context created with server cert: {server_cert}")
             logger.info(f"Authorized clients: {self.authorized_clients}")
-            
+
             return context
-            
+
         except Exception as e:
             logger.error(f"Failed to create TLS context: {e}")
             raise
-    
+
     def verify_client_certificate(self, peercert_der: bytes) -> bool:
         """Verify client certificate is authorized."""
         try:
             import cryptography.x509
             from cryptography.x509.oid import NameOID
-            
+
             # Parse the DER-encoded certificate
             cert = cryptography.x509.load_der_x509_certificate(peercert_der)
-            
+
             # Extract the common name
             try:
                 common_name = cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value
                 logger.info(f"Client certificate CN: {common_name}")
-                
+
                 # Check if client is authorized
                 if common_name in self.authorized_clients:
                     logger.info(f"Client '{common_name}' is authorized")
@@ -93,16 +93,16 @@ class TLSConfig:
                 else:
                     logger.warning(f"Client '{common_name}' is not in authorized list: {self.authorized_clients}")
                     return False
-                    
+
             except (IndexError, AttributeError) as e:
                 logger.error(f"Could not extract CN from client certificate: {e}")
                 return False
-                
+
         except Exception as e:
             logger.error(f"Error verifying client certificate: {e}")
             return False
-    
-    def get_client_identity(self, peercert_der: bytes) -> Optional[str]:
+
+    def get_client_identity(self, peercert_der: bytes) -> str | None:
         """Extract client identity from certificate."""
         try:
             import cryptography.x509
@@ -116,7 +116,7 @@ class TLSConfig:
             logger.error(f"Error extracting client identity: {e}")
             return None
 
-    def extract_client_identity(self, ssl_object) -> Optional[str]:
+    def extract_client_identity(self, ssl_object) -> str | None:
         """Extract client identity from SSL object for proxy use."""
         try:
             # Get the peer certificate
@@ -126,10 +126,10 @@ class TLSConfig:
                 return None
 
             # Extract common name from subject
-            subject = cert_dict.get('subject', [])
+            subject = cert_dict.get("subject", [])
             for component in subject:
                 for key, value in component:
-                    if key == 'commonName':
+                    if key == "commonName":
                         logger.info(f"Extracted client identity: {value}")
                         return value
 
